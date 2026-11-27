@@ -1,0 +1,191 @@
+/* ==========================================================================
+   Affacadera — Sage Mist Daylight Glass Design Tokens
+   Editorial botanical glassmorphism + WCAG AAA High-Contrast + 3-level scaling
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* --- Unified Sage Mist Botanical Daylight Surface Palette --- */
+  --bg-canvas-top: #dce8e1;
+  --bg-canvas-bottom: #bfd2c7;
+  --bg-header-glass: rgba(238, 245, 240, 0.62);
+  --bg-card: rgba(242, 248, 244, 0.56);
+  --bg-card-well: rgba(255, 255, 255, 0.34);
+  --bg-card-elevated: rgba(248, 252, 249, 0.54);
+  --bg-bubble-staff: rgba(255, 255, 255, 0.76);
+  --bg-bubble-visitor: rgba(196, 222, 208, 0.68);
+  --bg-input-glass: rgba(255, 255, 255, 0.62);
+  --bg-drawer-glass: rgba(238, 245, 240, 0.78);
+  --bg-modal-glass: rgba(242, 248, 244, 0.86);
+  --bg-hud: rgba(18, 32, 26, 0.9);
+  --ink-hud: #eef5f0;
+
+  /* --- Typography & Specular Glass Rim Borders --- */
+  --ink-primary: #12201a;
+  --ink-secondary: #334d43;
+  --border-color: rgba(255, 255, 255, 0.74);
+  --border-strong: rgba(41, 66, 57, 0.28);
+  --border-hairline: 1px solid rgba(255, 255, 255, 0.74);
+  --border-subcard: 1px solid rgba(255, 255, 255, 0.66);
+  --glass-blur: blur(10px) saturate(135%);
+
+  /* --- Sage Mist Palette Accents --- */
+  --jade-primary: #294239;
+  --jade-hover: #1b2e27;
+  --jade-grad: linear-gradient(135deg, #466b5c 0%, #253d34 100%);
+  --jade-soft: rgba(183, 206, 194, 0.46);
+  --jade-border: rgba(79, 108, 98, 0.36);
+
+  --teal-accent: #3d695c;
+  --teal-soft: rgba(183, 206, 194, 0.42);
+
+  --amber-accent: #9a4a08;
+  --amber-soft: rgba(254, 243, 199, 0.76);
+  --amber-ink: #6c2e09;
+
+  --crimson-accent: #a61b3f;
+  --crimson-soft: rgba(255, 228, 230, 0.78);
+
+  /* --- Radii, Specular Glass Shadows & Motion --- */
+  --radius-bento: 24px;
+  --radius-sm: 14px;
+  --radius-cutout: 26px 26px 26px 10px;
+  --radius-pill: 999px;
+  --shadow-bento: 0 14px 34px rgba(18, 32, 26, 0.1), 0 1px 3px rgba(18, 32, 26, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.84);
+  --shadow-subcard: 0 6px 16px rgba(18, 32, 26, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.76);
+  --shadow-float: 0 18px 42px rgba(18, 32, 26, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.86);
+  --focus-ring: #d97706;
+
+  --font-display: "Plus Jakarta Sans", "Space Grotesk", "Segoe UI", Arial, sans-serif;
+  --font-body: "Plus Jakarta Sans", "Inter", "Segoe UI", Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  --ease-snap: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 160ms;
+  --dur-base: 260ms;
+}
+
+/* --- Role & Scene Themes (Staff: Foto 1 & 2 | Visitor HP: Foto 3 & 4) --- */
+:root[data-scene="staff-1"] {
+  --bg-canvas-top: #cbe6dc;
+  --bg-canvas-bottom: #98c7c2;
+  --bg-hud: rgba(13, 38, 30, 0.9);
+  --ink-hud: #eef8f4;
+  --bg-header-glass: rgba(238, 249, 245, 0.64);
+  --bg-card: rgba(242, 250, 247, 0.58);
+  --bg-card-well: rgba(255, 255, 255, 0.35);
+  --bg-bubble-visitor: rgba(188, 232, 219, 0.72);
+  --ink-primary: #0f261e;
+  --ink-secondary: #284b40;
+  --jade-primary: #185846;
+  --jade-hover: #103f32;
+  --jade-grad: linear-gradient(135deg, #247563 0%, #164e3f 100%);
+  --jade-soft: rgba(186, 232, 216, 0.5);
+  --jade-border: rgba(24, 88, 70, 0.34);
+  --teal-accent: #1d6f7a;
+}
+
+:root[data-scene="staff-2"] {
+  --bg-canvas-top: #e2f3ce;
+  --bg-canvas-bottom: #b7dfa8;
+  --bg-hud: rgba(20, 44, 22, 0.9);
+  --ink-hud: #f4fbe8;
+  --bg-header-glass: rgba(245, 252, 240, 0.66);
+  --bg-card: rgba(247, 253, 243, 0.6);
+  --bg-card-well: rgba(255, 255, 255, 0.36);
+  --bg-bubble-visitor: rgba(212, 242, 178, 0.72);
+  --ink-primary: #142916;
+  --ink-secondary: #2f4f31;
+  --jade-primary: #2b6a2d;
+  --jade-hover: #1e4d20;
+  --jade-grad: linear-gradient(135deg, #4b8f32 0%, #265d28 100%);
+  --jade-soft: rgba(212, 242, 178, 0.52);
+  --jade-border: rgba(43, 106, 45, 0.34);
+  --teal-accent: #2c7468;
+}
+
+:root[data-scene="visitor-1"] {
+  --bg-canvas-top: #185a5e;
+  --bg-canvas-bottom: #0f3d40;
+  --bg-hud: rgba(9, 38, 42, 0.92);
+  --ink-hud: #e8f8f6;
+  --bg-header-glass: rgba(235, 249, 248, 0.68);
+  --bg-card: rgba(238, 250, 249, 0.64);
+  --bg-card-well: rgba(255, 255, 255, 0.38);
+  --bg-bubble-visitor: rgba(188, 235, 229, 0.74);
+  --ink-primary: #0d282a;
+  --ink-secondary: #264d50;
+  --jade-primary: #145956;
+  --jade-hover: #0d3f3d;
+  --jade-grad: linear-gradient(135deg, #237a73 0%, #124e4c 100%);
+  --jade-soft: rgba(186, 232, 226, 0.52);
+  --jade-border: rgba(20, 89, 86, 0.36);
+  --teal-accent: #1b6b63;
+}
+
+:root[data-scene="visitor-2"] {
+  --bg-canvas-top: #f4efc9;
+  --bg-canvas-bottom: #cad99e;
+  --bg-hud: rgba(34, 45, 20, 0.9);
+  --ink-hud: #fbf9e8;
+  --bg-header-glass: rgba(252, 250, 238, 0.66);
+  --bg-card: rgba(253, 251, 242, 0.6);
+  --bg-card-well: rgba(255, 255, 255, 0.38);
+  --bg-bubble-visitor: rgba(226, 239, 192, 0.74);
+  --ink-primary: #1f2b12;
+  --ink-secondary: #43542a;
+  --jade-primary: #3b5e23;
+  --jade-hover: #294317;
+  --jade-grad: linear-gradient(135deg, #5d8233 0%, #35561f 100%);
+  --jade-soft: rgba(226, 238, 186, 0.56);
+  --jade-border: rgba(59, 94, 35, 0.36);
+  --teal-accent: #4c732c;
+}
+
+/* --- WCAG AAA High-Contrast Mode (Solid, zero-blur readability mode) --- */
+:root[data-contrast="true"] {
+  --bg-canvas-top: #ffffff;
+  --bg-canvas-bottom: #f3f6f4;
+  --bg-header-glass: #ffffff;
+  --bg-card: #ffffff;
+  --bg-card-well: #f1f5f2;
+  --bg-card-elevated: #ffffff;
+  --bg-bubble-staff: #ffffff;
+  --bg-bubble-visitor: #dcfce7;
+  --bg-input-glass: #ffffff;
+  --bg-drawer-glass: #ffffff;
+  --bg-modal-glass: #ffffff;
+  --bg-hud: #000000;
+  --ink-hud: #ffffff;
+  --ink-primary: #000000;
+  --ink-secondary: #111827;
+  --border-color: #000000;
+  --border-strong: #000000;
+  --border-hairline: 2px solid #000000;
+  --border-subcard: 2px solid #000000;
+  --glass-blur: none;
+  --jade-primary: #0d4024;
+  --jade-hover: #062815;
+  --jade-grad: #0d4024;
+  --jade-soft: #dcfce7;
+  --jade-border: #000000;
+  --teal-accent: #0b4a45;
+  --teal-soft: #ccfbf1;
+  --amber-accent: #78350f;
+  --amber-soft: #fef08a;
+  --amber-ink: #000000;
+  --crimson-accent: #881337;
+  --crimson-soft: #ffe4e6;
+  --shadow-bento: none;
+  --shadow-subcard: none;
+  --shadow-float: 0 4px 0 #000000;
+  --focus-ring: #b91c1c;
+}
+
+/* --- Accessible Text Scaling --- */
+:root[data-text="normal"] { font-size: 16px; }
+:root[data-text="large"]  { font-size: 18px; }
+:root[data-text="extra"]  { font-size: 20.5px; }
