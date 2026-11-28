@@ -68,5 +68,5 @@ npm start
   - `qrcode-generator` (MIT License)
 - **Material AI Assistance:**
   - **OpenAI Codex:** Assisted in drafting and testing initial React/HTML early-prototype components and PWA packaging.
-  - **Google Antigravity / Gemini:** Assisted in dual-screen QR SSE/`BroadcastChannel` synchronization architecture, accessible UI styling, frog mascot WebP asset optimization, GitHub Pages CI/CD configuration, and alignment with the STACK 2026 Semifinal Proposal and Preliminary Abstract.
+  - **Google Antigravity / Gemini:** Assisted in dual-screen QR SSE/`BroadcastChannel` synchronization architecture.
   - All problem framing, architectural privacy boundaries, template rules, verification logic, and testing are owned and verified by **Team Anak Bunda**.
