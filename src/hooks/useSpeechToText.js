@@ -212,6 +212,55 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
   const [nativeStalled, setNativeStalled] = useState(false);
   const [interimText, setInterimText] = useState('');
   const [error, setError] = useState('');
+  const [audioDevices, setAudioDevices] = useState([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState('');
+
+  const selectedDeviceRef = useRef('');
+  useEffect(() => {
+    selectedDeviceRef.current = selectedDeviceId;
+  }, [selectedDeviceId]);
+
+  const refreshDevices = useCallback(async (requestPermissionIfHidden = false) => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
+      return [];
+    }
+    try {
+      let list = await navigator.mediaDevices.enumerateDevices();
+      let inputs = list.filter((d) => d.kind === 'audioinput');
+      const hasLabels = inputs.some((d) => Boolean(d.label));
+
+      if (!hasLabels && requestPermissionIfHidden && navigator.mediaDevices.getUserMedia) {
+        const tmp = await navigator.mediaDevices.getUserMedia({ audio: true });
+        tmp.getTracks().forEach((t) => t.stop());
+        permissionCheckedRef.current = true;
+        list = await navigator.mediaDevices.enumerateDevices();
+        inputs = list.filter((d) => d.kind === 'audioinput');
+      }
+
+      const formatted = inputs.map((d, idx) => ({
+        deviceId: d.deviceId,
+        label: d.label || `Mikrofon ${idx + 1}`,
+      }));
+      setAudioDevices(formatted);
+      return formatted;
+    } catch {
+      return [];
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshDevices(false);
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.addEventListener) {
+      return undefined;
+    }
+    const onDeviceChange = () => {
+      refreshDevices(false);
+    };
+    navigator.mediaDevices.addEventListener('devicechange', onDeviceChange);
+    return () => {
+      navigator.mediaDevices.removeEventListener('devicechange', onDeviceChange);
+    };
+  }, [refreshDevices]);
 
   const recognitionRef = useRef(null);
   const wantListeningRef = useRef(false);
@@ -381,14 +430,17 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
 
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
+      const targetId = selectedDeviceRef.current;
+      const audioConstraints = {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        ...(targetId && targetId !== 'default' ? { deviceId: { exact: targetId } } : {}),
+      };
+      stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+      permissionCheckedRef.current = true;
+      refreshDevices(false);
     } catch {
       setInitializing(false);
       wantListeningRef.current = false;
@@ -561,9 +613,12 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
 
     const Ctor = getRecognitionCtor();
     const isBrave = typeof navigator !== 'undefined' && Boolean(navigator.brave);
+    const chosenId = selectedDeviceRef.current;
+    const isSpecificNonDefaultMic = Boolean(chosenId && chosenId !== 'default');
 
-    // Only jump straight to Whisper if SpeechRecognition API is absent (Firefox) or Brave blocks Google APIs
-    if (!Ctor || isBrave) {
+    // Use Whisper + exact getUserMedia deviceId when user picked a specific non-default mic
+    // (because native Web Speech API only reads the OS default mic), or when SpeechRecognition is unavailable/blocked.
+    if (!Ctor || isBrave || isSpecificNonDefaultMic) {
       return startWhisperFallback();
     }
 
@@ -574,6 +629,7 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
         const preStream = await navigator.mediaDevices.getUserMedia({ audio: true });
         preStream.getTracks().forEach((t) => t.stop());
         permissionCheckedRef.current = true;
+        refreshDevices(false);
       } catch {
         setInitializing(false);
         setError(mapSpeechError('not-allowed'));
@@ -762,6 +818,20 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
     }
   }, [engineMode, flushPendingInterim]);
 
+  const selectAudioDevice = useCallback(
+    (nextDeviceId) => {
+      selectedDeviceRef.current = nextDeviceId;
+      setSelectedDeviceId(nextDeviceId);
+      if (wantListeningRef.current) {
+        stopListening(true);
+        window.setTimeout(() => {
+          startListening();
+        }, 120);
+      }
+    },
+    [startListening, stopListening],
+  );
+
   const clearError = useCallback(() => setError(''), []);
 
   return {
@@ -777,6 +847,10 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
     nativeStalled,
     interimText,
     error,
+    audioDevices,
+    selectedDeviceId,
+    selectAudioDevice,
+    refreshDevices,
     startListening,
     stopListening,
     commitCurrentUtterance,

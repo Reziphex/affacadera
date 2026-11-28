@@ -183,6 +183,54 @@ body {
   border: 1px solid #dce7f7 !important;
 }
 
+/* Discord-style Microphone Device Selector Bar */
+.mic-device-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mic-device-picker {
+  flex: 1 1 230px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 4px 12px;
+  border-radius: 12px;
+  background: #f4f7fc;
+  border: 1px solid #dce7f7;
+  min-width: 0;
+}
+
+.mic-device-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #5b6b88;
+  white-space: nowrap;
+}
+
+.mic-device-picker select {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: #0a142f;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+
+.mic-device-picker select:focus {
+  outline: none;
+}
+
+.mic-refresh-btn {
+  white-space: nowrap;
+}
+
 .quick-chip.active-chip,
 .step-pill.current {
   background: #4a89f3 !important;

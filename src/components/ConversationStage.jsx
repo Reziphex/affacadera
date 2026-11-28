@@ -592,43 +592,75 @@ export default function ConversationStage({
         {effectiveRole === 'staff' ? (
           <>
             {canUseMic && (
-              <div className="mic-row">
-                <button
-                  type="button"
-                  className={`btn mic-btn-main ${stt.listening ? 'btn-danger' : 'btn-primary'}`}
-                  onClick={() => (stt.listening ? stt.stopListening(false) : stt.startListening())}
-                >
-                  <img
-                    src={assetUrl('assets/svg-icons/stt-mic.svg')}
-                    alt=""
-                    aria-hidden="true"
-                    className="btn-icon"
-                  />
-                  <span>{stt.listening ? 'Hentikan Mic' : 'Bicara Live (id-ID)'}</span>
-                </button>
+              <>
+                <div className="mic-row">
+                  <button
+                    type="button"
+                    className={`btn mic-btn-main ${stt.listening ? 'btn-danger' : 'btn-primary'}`}
+                    onClick={() => (stt.listening ? stt.stopListening(false) : stt.startListening())}
+                  >
+                    <img
+                      src={assetUrl('assets/svg-icons/stt-mic.svg')}
+                      alt=""
+                      aria-hidden="true"
+                      className="btn-icon"
+                      style={{ filter: 'brightness(0) invert(1)' }}
+                    />
+                    <span>{stt.listening ? 'Hentikan Mic' : 'Bicara Live (id-ID)'}</span>
+                  </button>
 
-                <label className="auto-send-toggle" htmlFor={autoSendId}>
-                  <input
-                    id={autoSendId}
-                    type="checkbox"
-                    checked={autoSendSpeech}
-                    onChange={(e) => setAutoSendSpeech(e.target.checked)}
-                  />
-                  <span>Auto-kirim</span>
-                </label>
+                  <label className="auto-send-toggle" htmlFor={autoSendId}>
+                    <input
+                      id={autoSendId}
+                      type="checkbox"
+                      checked={autoSendSpeech}
+                      onChange={(e) => setAutoSendSpeech(e.target.checked)}
+                    />
+                    <span>Auto-kirim</span>
+                  </label>
 
-                <button
-                  type="button"
-                  className="btn btn-sm btn-soft"
-                  onClick={() => setShowPresets((v) => !v)}
-                >
-                  {showPresets ? 'Tutup Contoh' : '+ Contoh Ucapan'}
-                </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-soft"
+                    onClick={() => setShowPresets((v) => !v)}
+                  >
+                    {showPresets ? 'Tutup Contoh' : '+ Contoh Ucapan'}
+                  </button>
 
-                <button type="button" className="btn btn-sm btn-soft" onClick={handleNoiseFallback}>
-                  Bising / Ketik
-                </button>
-              </div>
+                  <button type="button" className="btn btn-sm btn-soft" onClick={handleNoiseFallback}>
+                    Bising / Ketik
+                  </button>
+                </div>
+
+                <div className="mic-device-bar">
+                  <label className="mic-device-picker" htmlFor="mic-device-select">
+                    <span className="mic-device-label">Perangkat Input:</span>
+                    <select
+                      id="mic-device-select"
+                      value={stt.selectedDeviceId}
+                      onFocus={() => stt.refreshDevices(false)}
+                      onChange={(e) => stt.selectAudioDevice(e.target.value)}
+                    >
+                      <option value="">Default Sistem (Otomatis)</option>
+                      {stt.audioDevices
+                        .filter((d) => d.deviceId && d.deviceId !== 'default')
+                        .map((dev) => (
+                          <option key={dev.deviceId} value={dev.deviceId}>
+                            {dev.label}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-soft mic-refresh-btn"
+                    title="Muat ulang daftar mikrofon"
+                    onClick={() => stt.refreshDevices(true)}
+                  >
+                    ↻ Muat Daftar Mic
+                  </button>
+                </div>
+              </>
             )}
 
             {(!canUseMic || showPresets) && (
