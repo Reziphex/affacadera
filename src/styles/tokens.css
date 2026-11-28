@@ -1,68 +1,68 @@
 /* ==========================================================================
-   Affacadera — Clean Civic & Shadcn-Inspired Design System Tokens (Anti-Slop)
-   Neutral architectural slate surfaces, Deep Navy brand identity, WCAG 2.2 AA/AAA
+   Affacadera — Soft Sky & Midnight Navy UI Tokens (Foku-Inspired, Anti-Slop)
+   Airy ice-white surfaces, sky-blue dolphin mascot stage, deep midnight CTAs
    ========================================================================== */
 
 :root {
   color-scheme: light;
 
-  /* --- Clean Solid Architectural Surfaces (Zero Glass Slop, Zero Cartoon Bg) --- */
-  --bg-canvas-top: #f6f7f9;
-  --bg-canvas-bottom: #f6f7f9;
-  --bg-header-glass: #ffffff;
+  /* --- Airy Cool Ice-White & Crisp White Surfaces --- */
+  --bg-canvas-top: #f4f7fc;
+  --bg-canvas-bottom: #eef3fb;
+  --bg-header-glass: rgba(255, 255, 255, 0.94);
   --bg-card: #ffffff;
-  --bg-card-well: #f8fafc;
+  --bg-card-well: #f4f7fc;
   --bg-card-elevated: #ffffff;
-  --bg-bubble-staff: #f8fafc;
-  --bg-bubble-visitor: #eff6ff;
-  --bg-input-glass: #ffffff;
+  --bg-bubble-staff: #f4f7fc;
+  --bg-bubble-visitor: #eaf2ff;
+  --bg-input-glass: #f8fafd;
   --bg-drawer-glass: #ffffff;
   --bg-modal-glass: #ffffff;
-  --bg-hud: #0b2559;
-  --ink-hud: #f8fafc;
+  --bg-hud: #060e28;
+  --ink-hud: #f4f7fc;
 
-  /* --- Typography & Crisp Hairline Borders --- */
-  --ink-primary: #0f172a;
-  --ink-secondary: #475569;
-  --border-color: #e2e8f0;
-  --border-strong: #cbd5e1;
-  --border-hairline: 1px solid #e2e8f0;
-  --border-subcard: 1px solid #cbd5e1;
-  --glass-blur: none;
+  /* --- Typography & Soft Hairline Borders --- */
+  --ink-primary: #0a142f;
+  --ink-secondary: #5b6b88;
+  --border-color: #e6eef8;
+  --border-strong: #d3e1f4;
+  --border-hairline: 1px solid #e6eef8;
+  --border-subcard: 1px solid #dce7f7;
+  --glass-blur: blur(10px);
 
-  /* --- Brand & Semantic Accents (Harmonized with Official Affacadera Logo) --- */
-  --jade-primary: #0b2559;
-  --jade-hover: #14357a;
-  --jade-grad: #0b2559;
-  --jade-soft: #eff4ff;
-  --jade-border: #bfdbfe;
+  /* --- Brand Accents: Midnight Navy CTA + Friendly Dolphin Blue --- */
+  --jade-primary: #060e28;
+  --jade-hover: #12204a;
+  --jade-grad: #060e28;
+  --jade-soft: #eaf2ff;
+  --jade-border: #bfd6ff;
 
-  --teal-accent: #1d63dc;
-  --teal-soft: #eff6ff;
+  --teal-accent: #4a89f3;
+  --teal-soft: #eaf2ff;
 
   --amber-accent: #b45309;
   --amber-soft: #fffbeb;
   --amber-ink: #78350f;
 
-  --crimson-accent: #b91c1c;
+  --crimson-accent: #dc2626;
   --crimson-soft: #fef2f2;
 
-  /* --- Clean Geometric Radii & Subtle Shadows (Shadcn / Linear / GOV.UK Style) --- */
-  --radius-bento: 12px;
-  --radius-sm: 8px;
-  --radius-cutout: 10px;
-  --radius-pill: 8px;
-  --shadow-bento: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
-  --shadow-subcard: 0 1px 2px rgba(15, 23, 42, 0.03);
-  --shadow-float: 0 10px 25px rgba(15, 23, 42, 0.1);
-  --focus-ring: #1d63dc;
+  /* --- Soft Modern iOS / Foku Radii & Airy Elevation --- */
+  --radius-bento: 22px;
+  --radius-sm: 14px;
+  --radius-cutout: 18px;
+  --radius-pill: 999px;
+  --shadow-bento: 0 6px 24px rgba(10, 20, 47, 0.045), 0 1px 3px rgba(10, 20, 47, 0.03);
+  --shadow-subcard: 0 2px 8px rgba(10, 20, 47, 0.03);
+  --shadow-float: 0 12px 32px rgba(10, 20, 47, 0.12);
+  --focus-ring: #4a89f3;
 
   --font-display: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", "Consolas", monospace;
-  --ease-snap: cubic-bezier(0.16, 1, 0.3, 1);
-  --dur-fast: 140ms;
-  --dur-base: 220ms;
+  --ease-snap: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 150ms;
+  --dur-base: 240ms;
 }
 
 /* --- WCAG AAA High-Contrast Mode --- */
@@ -87,12 +87,12 @@
   --border-hairline: 2px solid #000000;
   --border-subcard: 2px solid #000000;
   --glass-blur: none;
-  --jade-primary: #07193d;
+  --jade-primary: #000000;
   --jade-hover: #000000;
-  --jade-grad: #07193d;
+  --jade-grad: #000000;
   --jade-soft: #e0e7ff;
   --jade-border: #000000;
-  --teal-accent: #0c4a6e;
+  --teal-accent: #073980;
   --teal-soft: #e0f2fe;
   --amber-accent: #78350f;
   --amber-soft: #fef08a;

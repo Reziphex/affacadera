@@ -8,6 +8,7 @@ import {
 } from '../data/templates';
 import { useSpeechToText } from '../hooks/useSpeechToText';
 import ReadTogetherModal from './ReadTogetherModal';
+import { DolphinPeekHeader } from './FrogMotionGraphics';
 
 export default function ConversationStage({
   session,
@@ -191,18 +192,15 @@ export default function ConversationStage({
     <div className={`conv-layout ${compactSplit ? 'compact-split' : ''}`}>
       {!isDaily && (
         <>
-          <div className="os-widget-bar" style={{ marginBottom: 0 }}>
-            <span className="os-dots" aria-hidden="true">
-              <span className="os-dot red" />
-              <span className="os-dot amber" />
-              <span className="os-dot sage" />
-            </span>
-            <span className="os-code">
-              {compactSplit
-                ? `CHAT AKTIF · TAHAP ${session.step || 2}/5`
-                : `DIALOG · ${fixedRole === 'visitor' ? 'LAYAR PENGUNJUNG' : 'LAYAR PETUGAS'}`}
-            </span>
-          </div>
+          {!compactSplit && (
+            <DolphinPeekHeader
+              subtitle={
+                fixedRole === 'visitor'
+                  ? 'Affacadera menerjemahkan ucapan petugas ke teks secara langsung!'
+                  : 'Tekan Bicara Live atau ketik pesan singkat untuk pengunjung.'
+              }
+            />
+          )}
 
           <div className="stage-head" style={{ marginBottom: 0 }}>
             <div>
