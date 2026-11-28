@@ -418,15 +418,67 @@ export default function ConversationStage({
         )}
       </div>
 
-      {effectiveRole === 'staff' && stt.listening && (
+      {effectiveRole === 'staff' && (stt.listening || stt.initializing || stt.transcribing) && (
         <div className="live-caption-bar" role="status" aria-live="polite">
-          <div className="live-caption-head">
-            <span className="pulse-dot" aria-hidden="true" />
-            <span>MENDENGARKAN BAHASA INDONESIA (id-ID)... SILAKAN BICARA</span>
+          <div className="live-caption-head" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <span className="pulse-dot" aria-hidden="true" />
+              <span>
+                {stt.initializing
+                  ? 'MEMINTA IZIN MIKROFON...'
+                  : stt.engineMode === 'whisper'
+                    ? stt.modelProgress !== null && stt.modelProgress < 100
+                      ? `MENYIAPKAN SUARA LOKAL (${stt.modelProgress}%) · SILAKAN MULAI BICARA`
+                      : 'MIC LOKAL AKTIF (id-ID) · SILAKAN BICARA'
+                    : stt.speechActive
+                      ? 'SUARA TERDETEKSI (id-ID)...'
+                      : 'MENDENGARKAN BAHASA INDONESIA (id-ID)... SILAKAN BICARA'}
+              </span>
+            </span>
+
+            {stt.engineMode === 'whisper' && (
+              <span className="mic-meter-pill" aria-label={`Level suara ${stt.micLevel} persen`}>
+                <span>Suara</span>
+                <span className="mic-meter-track">
+                  <span
+                    className="mic-meter-fill"
+                    style={{ width: `${Math.max(6, stt.micLevel)}%` }}
+                  />
+                </span>
+              </span>
+            )}
           </div>
-          <p style={{ fontSize: '0.96rem', fontWeight: 700 }}>
-            {stt.interimText || 'Menunggu suara masuk...'}
+
+          <p style={{ fontSize: '0.96rem', fontWeight: 700, margin: '2px 0' }}>
+            {stt.interimText ||
+              (stt.engineMode === 'whisper'
+                ? stt.speechActive
+                  ? 'Mendengarkan ucapan Anda... (berhenti sejenak untuk kirim otomatis)'
+                  : 'Silakan bicara di dekat mikrofon...'
+                : 'Menunggu suara masuk...')}
           </p>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 4 }}>
+            {(stt.interimText || stt.engineMode === 'whisper') && !stt.transcribing && (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => stt.commitCurrentUtterance()}
+              >
+                ✓ Selesai Bicara &amp; Kirim
+              </button>
+            )}
+
+            {stt.engineMode === 'native' && stt.nativeStalled && (
+              <button
+                type="button"
+                className="btn btn-sm btn-soft"
+                onClick={() => stt.switchToFallbackEngine()}
+              >
+                Suara belum muncul? Aktifkan Mode Mic Lokal →
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -553,10 +605,14 @@ export default function ConversationStage({
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={!staffDraft.trim()}
+                disabled={!staffDraft.trim() && !stt.interimText.trim()}
                 onClick={() => {
-                  appendMessage('staff', staffDraft, 'typed');
-                  setStaffDraft('');
+                  if (staffDraft.trim()) {
+                    appendMessage('staff', staffDraft, 'typed');
+                    setStaffDraft('');
+                  } else if (stt.interimText.trim()) {
+                    stt.commitCurrentUtterance();
+                  }
                 }}
               >
                 Kirim

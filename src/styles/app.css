@@ -1274,6 +1274,35 @@ input[type='radio'] {
   gap: 4px;
 }
 
+.mic-meter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--ink-primary);
+  background: rgba(255, 255, 255, 0.78);
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+
+.mic-meter-track {
+  width: 58px;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(20, 40, 29, 0.14);
+  overflow: hidden;
+  display: inline-block;
+}
+
+.mic-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: #16a34a;
+  transition: width 80ms linear;
+}
+
 .live-caption-head {
   display: flex;
   align-items: center;
