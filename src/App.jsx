@@ -47,11 +47,37 @@ function getOrCreateVisitorId() {
   }
 }
 
+function getOrCreateStaffRoomId(queryRoom) {
+  const cleanQuery = String(queryRoom || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, '')
+    .slice(0, 24);
+  if (cleanQuery) return cleanQuery;
+  try {
+    const existing = window.sessionStorage.getItem('affacadera_room_id');
+    if (existing) return existing;
+    const id = `r${Math.random().toString(36).slice(2, 9)}`;
+    window.sessionStorage.setItem('affacadera_room_id', id);
+    return id;
+  } catch {
+    return `r${Math.random().toString(36).slice(2, 9)}`;
+  }
+}
+
 export default function App() {
   const params = new URLSearchParams(window.location.search);
   const queryLoket = params.get('loket');
+  const queryRoom = params.get('room');
   const role = queryLoket ? 'visitor' : 'staff';
   const loketId = (queryLoket || 'LOKET-01').trim() || 'LOKET-01';
+  const [roomId] = useState(() =>
+    role === 'visitor'
+      ? String(queryRoom || 'demo')
+          .toLowerCase()
+          .replace(/[^a-z0-9-]/g, '')
+          .slice(0, 24) || 'demo'
+      : getOrCreateStaffRoomId(queryRoom),
+  );
 
   const [visitorId] = useState(getOrCreateVisitorId);
   const [booting, setBooting] = useState(true);
@@ -67,7 +93,7 @@ export default function App() {
   const [sceneOverride, setSceneOverride] = useState(null);
   const [, setDateTick] = useState(() => localDateKey());
 
-  const sync = useLoketSync({ loketId, role, visitorId });
+  const sync = useLoketSync({ loketId, roomId, role, visitorId });
   const activeSession = sync.activeSession;
   const step = activeSession?.step || 1;
   const autoSceneSlot =
@@ -283,6 +309,7 @@ export default function App() {
           ) : !activeSession ? (
             <StaffLobby
               loketId={loketId}
+              roomId={roomId}
               queue={sync.queue}
               lanIp={sync.lanIp}
               transport={sync.transport}

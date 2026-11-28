@@ -5,6 +5,7 @@ import { FishingPondMotion } from './FrogMotionGraphics';
 
 export default function StaffLobby({
   loketId,
+  roomId = '',
   queue,
   lanIp,
   transport,
@@ -21,9 +22,12 @@ export default function StaffLobby({
   const sameOriginVisitorUrl = useMemo(() => {
     const url = new URL(window.location.href);
     url.searchParams.set('loket', loketId);
+    if (roomId) {
+      url.searchParams.set('room', roomId);
+    }
     url.hash = '';
     return url.toString();
-  }, [loketId]);
+  }, [loketId, roomId]);
 
   const qrTargetUrl = useMemo(() => {
     const url = new URL(sameOriginVisitorUrl);
@@ -63,7 +67,13 @@ export default function StaffLobby({
         </div>
 
         <span className="badge good">
-          {transport === 'sse' ? '● Sinkronisasi Real-Time Aktif' : '● Mode Browser Lokal Aktif'}
+          {transport === 'sse'
+            ? '● Sinkronisasi Real-Time Aktif (Server Lokal)'
+            : transport === 'cloud'
+              ? '● Sinkronisasi Real-Time Lintas Perangkat Aktif'
+              : transport === 'broadcast'
+                ? '● Mode Browser Lokal Aktif'
+                : '○ Menghubungkan Sinkronisasi...'}
         </span>
 
         <div>

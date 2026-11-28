@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+const CLOUD_RELAY_BASE = 'https://ntfy.sh';
+
 function playQueueChime() {
   try {
     const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -26,7 +28,17 @@ function playQueueChime() {
   }
 }
 
-export function useLoketSync({ loketId = 'LOKET-01', role = 'staff', visitorId = '' } = {}) {
+function buildCloudTopic(loketId, roomId) {
+  const safeLoket = String(loketId || 'loket-01')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, '');
+  const safeRoom = String(roomId || 'demo')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, '');
+  return `affacadera-v1-${safeLoket}-${safeRoom}`;
+}
+
+export function useLoketSync({ loketId = 'LOKET-01', roomId = 'demo', role = 'staff', visitorId = '' } = {}) {
   const [queue, setQueue] = useState([]);
   const [activeSession, setActiveSession] = useState(null);
   const [connected, setConnected] = useState(false);
@@ -35,19 +47,46 @@ export function useLoketSync({ loketId = 'LOKET-01', role = 'staff', visitorId =
   const [lanIp, setLanIp] = useState('');
   const [peerPresence, setPeerPresence] = useState({ status: 'idle', previewText: '' });
 
+  const clientIdRef = useRef(`cl-${Math.random().toString(36).slice(2, 10)}`);
   const revisionRef = useRef(-1);
   const prevQueueLenRef = useRef(0);
   const bcRef = useRef(null);
   const stateRef = useRef({ queue: [], activeSession: null, revision: 0 });
   const presenceTimerRef = useRef(null);
   const lastPresenceSentRef = useRef({ status: 'idle', previewText: '', at: 0 });
+  const pendingJoinRef = useRef(null);
   const hasRelayApiRef = useRef(
     typeof window !== 'undefined' && !window.location.hostname.endsWith('.github.io'),
   );
 
+  const cloudTopic = buildCloudTopic(loketId, roomId);
+
   useEffect(() => {
     stateRef.current = { queue, activeSession, revision: Math.max(0, revisionRef.current) };
-  }, [queue, activeSession]);
+    // Clear pending join retry once acknowledged in queue or accepted into active session
+    if (
+      pendingJoinRef.current &&
+      (queue.some((q) => q.visitorId === visitorId) || activeSession?.visitorId === visitorId)
+    ) {
+      pendingJoinRef.current = null;
+    }
+  }, [queue, activeSession, visitorId]);
+
+  const publishCloud = useCallback(
+    async (payload) => {
+      try {
+        const envelope = { ...payload, _cid: clientIdRef.current };
+        // ?cache=no ensures zero message retention on the relay & avoids CORS preflight
+        await fetch(`${CLOUD_RELAY_BASE}/${encodeURIComponent(cloudTopic)}?cache=no`, {
+          method: 'POST',
+          body: JSON.stringify(envelope),
+        });
+      } catch {
+        // Network error; BroadcastChannel still handles same-device sync
+      }
+    },
+    [cloudTopic],
+  );
 
   const clearPeerPresence = useCallback(() => {
     if (presenceTimerRef.current) {
@@ -93,6 +132,7 @@ export function useLoketSync({ loketId = 'LOKET-01', role = 'staff', visitorId =
         setActiveSession(null);
         clearPeerPresence();
         if (role === 'visitor' && (!payload.visitorId || payload.visitorId === visitorId)) {
+          pendingJoinRef.current = null;
           setEndedNoticeRevision((n) => n + 1);
         }
         return;
@@ -117,161 +157,13 @@ export function useLoketSync({ loketId = 'LOKET-01', role = 'staff', visitorId =
     [loketId, role, visitorId, clearPeerPresence],
   );
 
-  // Fetch LAN IPv4 for QR Code generation when opened via localhost
-  useEffect(() => {
-    if (!hasRelayApiRef.current) return undefined;
-    let active = true;
-    fetch('/api/host-info')
-      .then((res) => {
-        const ct = res.headers.get('content-type') || '';
-        if (!res.ok || !ct.includes('application/json')) {
-          hasRelayApiRef.current = false;
-          return null;
-        }
-        return res.json();
-      })
-      .then((data) => {
-        if (active && data?.lanIp) setLanIp(data.lanIp);
-      })
-      .catch(() => {
-        hasRelayApiRef.current = false;
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  // Connect SSE Relay + BroadcastChannel mirror fallback
-  useEffect(() => {
-    let es = null;
-    let closed = false;
-
-    const bc =
-      typeof BroadcastChannel !== 'undefined'
-        ? new BroadcastChannel(`affacadera-loket:${loketId}`)
-        : null;
-    bcRef.current = bc;
-
-    if (bc) {
-      bc.onmessage = (event) => {
-        const msg = event.data;
-        if (!msg) return;
-        if (msg.type === 'PRESENCE') {
-          handlePresenceEvent(msg);
-          return;
-        }
-        if (msg.type === 'BC_PING_REQUEST' && role === 'staff') {
-          bc.postMessage({
-            type: 'SNAPSHOT',
-            loketId,
-            revision: stateRef.current.revision,
-            queue: stateRef.current.queue,
-            activeSession: stateRef.current.activeSession,
-          });
-          return;
-        }
-        applySnapshot(msg);
-      };
-      if (role === 'visitor') {
-        bc.postMessage({ type: 'BC_PING_REQUEST', loketId });
-      }
-    }
-
-    if (!hasRelayApiRef.current) {
-      if (bc) {
-        setTransport('broadcast');
-        setConnected(true);
-      }
-      return () => {
-        closed = true;
-        clearPeerPresence();
-        if (bc) bc.close();
-        bcRef.current = null;
-      };
-    }
-
-    const streamUrl = `/api/relay/stream?loket=${encodeURIComponent(loketId)}&role=${encodeURIComponent(
-      role,
-    )}&visitorId=${encodeURIComponent(visitorId)}`;
-
-    try {
-      es = new EventSource(streamUrl);
-      es.onopen = () => {
-        if (!closed) {
-          setConnected(true);
-          setTransport('sse');
-        }
-      };
-      es.onmessage = (event) => {
-        try {
-          const parsed = JSON.parse(event.data);
-          if (parsed?.type === 'PRESENCE') {
-            handlePresenceEvent(parsed);
-          } else {
-            applySnapshot(parsed);
-          }
-          if (!closed) {
-            setConnected(true);
-            setTransport('sse');
-          }
-        } catch {
-          // Ignore malformed event
-        }
-      };
-      es.onerror = () => {
-        if (!hasRelayApiRef.current && es) {
-          es.close();
-          es = null;
-        }
-        if (!closed && bc) {
-          setTransport('broadcast');
-          setConnected(true);
-        }
-      };
-    } catch {
-      if (bc) {
-        setTransport('broadcast');
-        setConnected(true);
-      }
-    }
-
-    return () => {
-      closed = true;
-      clearPeerPresence();
-      if (es) es.close();
-      if (bc) bc.close();
-      bcRef.current = null;
-    };
-  }, [loketId, role, visitorId, applySnapshot, handlePresenceEvent, clearPeerPresence]);
-
-  const sendAction = useCallback(
-    async (actionPayload) => {
-      const fullPayload = { loketId, ...actionPayload };
-      if (hasRelayApiRef.current) {
-        try {
-          const res = await fetch('/api/relay/action', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(fullPayload),
-          });
-          const ct = res.headers.get('content-type') || '';
-          if (res.ok && ct.includes('application/json')) {
-            const data = await res.json();
-            applySnapshot(data);
-            return { ok: true, data };
-          }
-          if (res.status === 404 || res.status === 405) {
-            hasRelayApiRef.current = false;
-          }
-        } catch {
-          hasRelayApiRef.current = false;
-        }
-      }
-
-      // Local BroadcastChannel serverless fallback
+  // Authoritative state reducer executed by Staff in serverless (Cloud / BroadcastChannel) mode
+  const applyServerlessActionAsStaff = useCallback(
+    (fullPayload) => {
       const nextRevision = (revisionRef.current < 0 ? 0 : revisionRef.current) + 1;
       let nextQueue = [...stateRef.current.queue];
       let nextSession = stateRef.current.activeSession;
+      let endMsg = null;
 
       if (fullPayload.type === 'VISITOR_JOIN_QUEUE') {
         nextQueue = nextQueue.filter((q) => q.visitorId !== fullPayload.visitorId);
@@ -311,13 +203,12 @@ export function useLoketSync({ loketId = 'LOKET-01', role = 'staff', visitorId =
       } else if (fullPayload.type === 'STAFF_END_SESSION' && fullPayload.senderRole === 'staff') {
         const endedId = nextSession?.visitorId || null;
         nextSession = null;
-        const endMsg = {
+        endMsg = {
           type: 'SESSION_ENDED',
           loketId,
           visitorId: endedId,
           revision: nextRevision,
         };
-        bcRef.current?.postMessage(endMsg);
       }
 
       const snap = {
@@ -327,11 +218,269 @@ export function useLoketSync({ loketId = 'LOKET-01', role = 'staff', visitorId =
         queue: nextQueue,
         activeSession: nextSession,
       };
+
+      if (endMsg) {
+        applySnapshot(endMsg);
+        bcRef.current?.postMessage(endMsg);
+        publishCloud(endMsg);
+      }
       applySnapshot(snap);
       bcRef.current?.postMessage(snap);
-      return { ok: true, data: snap };
+      publishCloud(snap);
+      return snap;
     },
-    [loketId, applySnapshot],
+    [loketId, applySnapshot, publishCloud],
+  );
+
+  // Fetch LAN IPv4 for QR Code generation when opened via localhost
+  useEffect(() => {
+    if (!hasRelayApiRef.current) return undefined;
+    let active = true;
+    fetch('/api/host-info')
+      .then((res) => {
+        const ct = res.headers.get('content-type') || '';
+        if (!res.ok || !ct.includes('application/json')) {
+          hasRelayApiRef.current = false;
+          return null;
+        }
+        return res.json();
+      })
+      .then((data) => {
+        if (active && data?.lanIp) setLanIp(data.lanIp);
+      })
+      .catch(() => {
+        hasRelayApiRef.current = false;
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Retry VISITOR_JOIN_QUEUE every 3s if waiting and not yet acknowledged by Staff
+  useEffect(() => {
+    if (role !== 'visitor' || hasRelayApiRef.current) return undefined;
+    const timer = window.setInterval(() => {
+      const pending = pendingJoinRef.current;
+      if (!pending) return;
+      const alreadyAck =
+        stateRef.current.queue.some((q) => q.visitorId === visitorId) ||
+        stateRef.current.activeSession?.visitorId === visitorId;
+      if (alreadyAck) {
+        pendingJoinRef.current = null;
+        return;
+      }
+      const actionMsg = { type: 'ACTION', loketId, action: pending };
+      bcRef.current?.postMessage(actionMsg);
+      publishCloud(actionMsg);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [role, loketId, visitorId, publishCloud]);
+
+  // Connect Local SSE Relay OR Zero-Retention Cloud SSE Relay + BroadcastChannel mirror
+  useEffect(() => {
+    let localEs = null;
+    let cloudEs = null;
+    let closed = false;
+
+    const handleIncomingMessage = (msg) => {
+      if (!msg || msg._cid === clientIdRef.current) return;
+      if (msg.loketId && msg.loketId !== loketId) return;
+
+      if (msg.type === 'PRESENCE') {
+        handlePresenceEvent(msg);
+        return;
+      }
+      if ((msg.type === 'BC_PING_REQUEST' || msg.type === 'PING_SYNC') && role === 'staff') {
+        const snap = {
+          type: 'SNAPSHOT',
+          loketId,
+          revision: stateRef.current.revision,
+          queue: stateRef.current.queue,
+          activeSession: stateRef.current.activeSession,
+        };
+        bcRef.current?.postMessage(snap);
+        if (!hasRelayApiRef.current) {
+          publishCloud(snap);
+        }
+        return;
+      }
+      if (msg.type === 'ACTION' && msg.action && role === 'staff') {
+        applyServerlessActionAsStaff(msg.action);
+        return;
+      }
+      applySnapshot(msg);
+    };
+
+    const bc =
+      typeof BroadcastChannel !== 'undefined'
+        ? new BroadcastChannel(`affacadera-loket:${loketId}:${roomId}`)
+        : null;
+    bcRef.current = bc;
+
+    if (bc) {
+      bc.onmessage = (event) => handleIncomingMessage(event.data);
+      if (role === 'visitor') {
+        bc.postMessage({ type: 'BC_PING_REQUEST', loketId, _cid: clientIdRef.current });
+      }
+    }
+
+    const startCloudRelay = () => {
+      if (closed || cloudEs) return;
+      try {
+        cloudEs = new EventSource(`${CLOUD_RELAY_BASE}/${encodeURIComponent(cloudTopic)}/sse`);
+        cloudEs.onopen = () => {
+          if (closed) return;
+          setConnected(true);
+          setTransport('cloud');
+          if (role === 'visitor') {
+            publishCloud({ type: 'PING_SYNC', loketId, visitorId });
+            if (pendingJoinRef.current) {
+              publishCloud({ type: 'ACTION', loketId, action: pendingJoinRef.current });
+            }
+          }
+        };
+        cloudEs.onmessage = (event) => {
+          try {
+            const env = JSON.parse(event.data);
+            if (env?.event !== 'message' || typeof env.message !== 'string') return;
+            const parsed = JSON.parse(env.message);
+            handleIncomingMessage(parsed);
+            if (!closed) {
+              setConnected(true);
+              setTransport('cloud');
+            }
+          } catch {
+            // Ignore non-JSON or keepalive frames
+          }
+        };
+        cloudEs.onerror = () => {
+          if (!closed && bc) {
+            setTransport((prev) => (prev === 'cloud' ? 'cloud' : 'broadcast'));
+            setConnected(true);
+          }
+        };
+      } catch {
+        if (!closed && bc) {
+          setTransport('broadcast');
+          setConnected(true);
+        }
+      }
+    };
+
+    if (!hasRelayApiRef.current) {
+      startCloudRelay();
+      return () => {
+        closed = true;
+        clearPeerPresence();
+        if (cloudEs) cloudEs.close();
+        if (bc) bc.close();
+        bcRef.current = null;
+      };
+    }
+
+    const streamUrl = `/api/relay/stream?loket=${encodeURIComponent(loketId)}&role=${encodeURIComponent(
+      role,
+    )}&visitorId=${encodeURIComponent(visitorId)}`;
+
+    try {
+      localEs = new EventSource(streamUrl);
+      localEs.onopen = () => {
+        if (!closed) {
+          setConnected(true);
+          setTransport('sse');
+        }
+      };
+      localEs.onmessage = (event) => {
+        try {
+          const parsed = JSON.parse(event.data);
+          handleIncomingMessage(parsed);
+          if (!closed) {
+            setConnected(true);
+            setTransport('sse');
+          }
+        } catch {
+          // Ignore malformed event
+        }
+      };
+      localEs.onerror = () => {
+        if (!hasRelayApiRef.current && localEs) {
+          localEs.close();
+          localEs = null;
+          startCloudRelay();
+        } else if (!closed && bc) {
+          setTransport('broadcast');
+          setConnected(true);
+        }
+      };
+    } catch {
+      hasRelayApiRef.current = false;
+      startCloudRelay();
+    }
+
+    return () => {
+      closed = true;
+      clearPeerPresence();
+      if (localEs) localEs.close();
+      if (cloudEs) cloudEs.close();
+      if (bc) bc.close();
+      bcRef.current = null;
+    };
+  }, [
+    loketId,
+    roomId,
+    role,
+    visitorId,
+    cloudTopic,
+    applySnapshot,
+    applyServerlessActionAsStaff,
+    handlePresenceEvent,
+    clearPeerPresence,
+    publishCloud,
+  ]);
+
+  const sendAction = useCallback(
+    async (actionPayload) => {
+      const fullPayload = { loketId, ...actionPayload };
+      if (hasRelayApiRef.current) {
+        try {
+          const res = await fetch('/api/relay/action', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(fullPayload),
+          });
+          const ct = res.headers.get('content-type') || '';
+          if (res.ok && ct.includes('application/json')) {
+            const data = await res.json();
+            applySnapshot(data);
+            return { ok: true, data };
+          }
+          if (res.status === 404 || res.status === 405) {
+            hasRelayApiRef.current = false;
+          }
+        } catch {
+          hasRelayApiRef.current = false;
+        }
+      }
+
+      // Serverless cross-device Cloud SSE + BroadcastChannel mode
+      if (role === 'staff') {
+        const snap = applyServerlessActionAsStaff(fullPayload);
+        return { ok: true, data: snap };
+      }
+
+      // Visitor sends action to Staff over Cloud SSE + BroadcastChannel
+      if (fullPayload.type === 'VISITOR_JOIN_QUEUE') {
+        pendingJoinRef.current = fullPayload;
+      } else if (fullPayload.type === 'VISITOR_CANCEL_QUEUE') {
+        pendingJoinRef.current = null;
+      }
+
+      const actionMsg = { type: 'ACTION', loketId, action: fullPayload, _cid: clientIdRef.current };
+      bcRef.current?.postMessage(actionMsg);
+      await publishCloud(actionMsg);
+      return { ok: true };
+    },
+    [loketId, role, applySnapshot, applyServerlessActionAsStaff, publishCloud],
   );
 
   const joinQueue = useCallback(
@@ -398,6 +547,7 @@ export function useLoketSync({ loketId = 'LOKET-01', role = 'staff', visitorId =
         senderRole: role,
         status: cleanStatus,
         previewText: cleanPreview,
+        _cid: clientIdRef.current,
       };
       bcRef.current?.postMessage(msg);
 
@@ -413,9 +563,11 @@ export function useLoketSync({ loketId = 'LOKET-01', role = 'staff', visitorId =
             previewText: cleanPreview,
           }),
         }).catch(() => {});
+      } else {
+        publishCloud(msg);
       }
     },
-    [loketId, role],
+    [loketId, role, publishCloud],
   );
 
   return {
