@@ -5,8 +5,65 @@ function getRecognitionCtor() {
   return window.SpeechRecognition || window.webkitSpeechRecognition || null;
 }
 
-// Singleton cache for in-browser Whisper fallback (loaded ONLY if native Web Speech fails or stalls)
+// Domain-aware Indonesian public-service transcript normalizer
+export function normalizeIndonesianTranscript(raw) {
+  if (!raw) return '';
+  let text = String(raw)
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!text) return '';
+
+  // Filter classic Whisper room-silence hallucinations
+  const lower = text.toLowerCase();
+  const hallucinations = [
+    'terima kasih telah menonton',
+    'terima kasih sudah menonton',
+    'jangan lupa subscribe',
+    'subtitles by',
+    'subtitle oleh',
+    'musik',
+    '[musik]',
+    '(musik)',
+  ];
+  if (hallucinations.some((h) => lower === h || lower === `${h}.`)) {
+    return '';
+  }
+
+  // Normalize common Indonesian counter administrative terms
+  const replacements = [
+    [/\b(?:e\s*-?\s*k\s*t\s*p|ektp|i\s*-?\s*ktp|iktp|eh\s+ktp)\b/gi, 'e-KTP'],
+    [/\b(?:k\s*t\s*p)\b/gi, 'KTP'],
+    [/\bkartu\s+keluarga\b/gi, 'Kartu Keluarga'],
+    [/\b(?:k\s*k)\b/g, 'KK'],
+    [/\brt\s*(?:\/|atau|dan|\s)\s*rw\b/gi, 'RT/RW'],
+    [/\b(?:s\s*k\s*t\s*m|sktm)\b/gi, 'SKTM'],
+    [/\b(?:b\s*p\s*j\s*s|bpjs)\b/gi, 'BPJS'],
+    [/\bbisindo\b/gi, 'BISINDO'],
+    [/\bpuskesmas\b/gi, 'Puskesmas'],
+    [/\bfoto\s+kopi\b/gi, 'fotokopi'],
+  ];
+
+  for (const [pattern, target] of replacements) {
+    text = text.replace(pattern, target);
+  }
+
+  // Capitalize first character cleanly
+  text = text.charAt(0).toUpperCase() + text.slice(1);
+  return text;
+}
+
 let whisperPipelinePromise = null;
+
+async function hasWebGpuSupport() {
+  if (typeof navigator === 'undefined' || !navigator.gpu) return false;
+  try {
+    const adapter = await navigator.gpu.requestAdapter();
+    return Boolean(adapter);
+  } catch {
+    return false;
+  }
+}
 
 async function getWhisperTranscriber(onProgress) {
   if (!whisperPipelinePromise) {
@@ -15,8 +72,22 @@ async function getWhisperTranscriber(onProgress) {
         /* @vite-ignore */ 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.4.2'
       );
       mod.env.allowLocalModels = false;
-      return mod.pipeline('automatic-speech-recognition', 'onnx-community/whisper-tiny', {
-        dtype: 'q8',
+      const useGpu = await hasWebGpuSupport();
+
+      // Use Whisper-Small (244M) on WebGPU for near-human Indonesian accuracy,
+      // or Whisper-Base (74M, fp32 audio encoder) on WASM CPU
+      const modelId = useGpu ? 'onnx-community/whisper-small' : 'onnx-community/whisper-base';
+      const options = useGpu
+        ? {
+            device: 'webgpu',
+            dtype: { encoder_model: 'fp32', decoder_model_merged: 'q4' },
+          }
+        : {
+            dtype: { encoder_model: 'fp32', decoder_model_merged: 'q8' },
+          };
+
+      return mod.pipeline('automatic-speech-recognition', modelId, {
+        ...options,
         progress_callback: (info) => {
           if (info && typeof info.progress === 'number') {
             onProgress?.(Math.round(info.progress));
@@ -31,7 +102,11 @@ async function getWhisperTranscriber(onProgress) {
   return whisperPipelinePromise;
 }
 
-async function blobTo16kHzFloat32(blob) {
+/**
+ * Decode recorded audio -> 16 kHz mono -> DC offset removal -> VAD silence trim -> Peak Gain Normalization (0.88).
+ * Eliminates leading-silence Whisper hallucinations and boosts quiet laptop microphones!
+ */
+async function prepareClean16kSpeech(blob) {
   const arrayBuffer = await blob.arrayBuffer();
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   const tempCtx = new AudioCtx();
@@ -45,7 +120,65 @@ async function blobTo16kHzFloat32(blob) {
     source.connect(offline.destination);
     source.start(0);
     const rendered = await offline.startRendering();
-    return rendered.getChannelData(0);
+    const raw = rendered.getChannelData(0);
+
+    if (raw.length < 1600) return null; // Ignore < 0.1s clicks
+
+    // 1. Remove DC offset
+    let mean = 0;
+    for (let i = 0; i < raw.length; i += 1) mean += raw[i];
+    mean /= raw.length;
+
+    const centered = new Float32Array(raw.length);
+    let maxAbs = 0;
+    for (let i = 0; i < raw.length; i += 1) {
+      const v = raw[i] - mean;
+      centered[i] = v;
+      const a = Math.abs(v);
+      if (a > maxAbs) maxAbs = a;
+    }
+
+    if (maxAbs < 0.01) return null; // Pure silence
+
+    // 2. Frame-level VAD trim (20ms = 320 samples) with 320ms pre-pad & 400ms post-pad
+    const win = 320;
+    const energyThreshold = Math.max(0.008, maxAbs * 0.08);
+    let firstVoiceSample = -1;
+    let lastVoiceSample = -1;
+
+    for (let start = 0; start + win <= centered.length; start += win) {
+      let sumSq = 0;
+      for (let j = start; j < start + win; j += 1) {
+        sumSq += centered[j] * centered[j];
+      }
+      const rms = Math.sqrt(sumSq / win);
+      if (rms >= energyThreshold) {
+        if (firstVoiceSample === -1) firstVoiceSample = start;
+        lastVoiceSample = start + win;
+      }
+    }
+
+    if (firstVoiceSample === -1) return null;
+
+    const trimStart = Math.max(0, firstVoiceSample - Math.round(0.32 * targetRate));
+    const trimEnd = Math.min(centered.length, lastVoiceSample + Math.round(0.4 * targetRate));
+    const trimmed = centered.subarray(trimStart, trimEnd);
+
+    if (trimmed.length < 3200) return null; // < 0.2s noise burst
+
+    // 3. Peak normalize to 0.88 for crisp mel-spectrogram dynamic range
+    let trimPeak = 0;
+    for (let i = 0; i < trimmed.length; i += 1) {
+      const a = Math.abs(trimmed[i]);
+      if (a > trimPeak) trimPeak = a;
+    }
+    const gain = trimPeak > 0.001 ? Math.min(12.0, 0.88 / trimPeak) : 1.0;
+    const normalized = new Float32Array(trimmed.length);
+    for (let i = 0; i < trimmed.length; i += 1) {
+      normalized[i] = Math.max(-1, Math.min(1, trimmed[i] * gain));
+    }
+
+    return normalized;
   } finally {
     tempCtx.close().catch(() => {});
   }
@@ -54,11 +187,11 @@ async function blobTo16kHzFloat32(blob) {
 function mapSpeechError(code) {
   switch (code) {
     case 'not-allowed':
-      return 'Izin mikrofon ditolak di browser. Klik ikon gembok/pengaturan di sebelah URL atas, izinkan Mikrofon, lalu klik Bicara Live lagi.';
+      return 'Izin mikrofon ditolak di browser. Klik ikon pengaturan di sebelah alamat URL atas, izinkan Mikrofon, lalu klik Bicara Live lagi.';
     case 'audio-capture':
-      return 'Mikrofon tidak terdeteksi atau sedang dikunci aplikasi lain. Periksa pengaturan mikrofon perangkat Anda.';
+      return 'Mikrofon tidak ditemukan atau sedang dipakai aplikasi lain. Periksa pengaturan input suara di perangkat Anda.';
     default:
-      return 'Pengenalan suara membutuhkan penyesuaian. Anda tetap bisa mencoba lagi atau mengetik langsung.';
+      return 'Pengenalan suara memerlukan penyesuaian. Anda dapat mencoba lagi atau mengedit teks sebelum dikirim.';
   }
 }
 
@@ -88,9 +221,7 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
   const langFallbackRef = useRef('id-ID');
   const nativeWatchdogRef = useRef(null);
   const gotAnyNativeResultRef = useRef(false);
-  const emptyNativeCyclesRef = useRef(0);
 
-  // Fallback recorder refs
   const mediaStreamRef = useRef(null);
   const mediaRecorderRef = useRef(null);
   const audioCtxRef = useRef(null);
@@ -110,16 +241,24 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
     onFallbackRef.current = onErrorFallback;
   }, [onErrorFallback]);
 
+  const emitCleanSegment = useCallback((rawText) => {
+    const cleaned = normalizeIndonesianTranscript(rawText);
+    if (cleaned) {
+      onFinalRef.current?.(cleaned);
+      return true;
+    }
+    return false;
+  }, []);
+
   const flushPendingInterim = useCallback(() => {
     const text = pendingInterimRef.current.trim();
     if (text) {
       pendingInterimRef.current = '';
       setInterimText('');
-      onFinalRef.current?.(text);
-      return true;
+      return emitCleanSegment(text);
     }
     return false;
-  }, []);
+  }, [emitCleanSegment]);
 
   const cleanupWhisperStream = useCallback(() => {
     if (rafRef.current) {
@@ -196,7 +335,7 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
           }
           window.setTimeout(() => {
             flushPendingInterim();
-          }, 380);
+          }, 420);
         }
       } else if (!abort) {
         flushPendingInterim();
@@ -216,191 +355,199 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
     };
   }, [stopListening]);
 
-  // Fallback Mode: MediaRecorder + In-Browser Whisper (id) with Live Audio Level & Silence Auto-Commit
-  const startWhisperFallback = useCallback(
-    async () => {
-      if (restartTimerRef.current) {
-        window.clearTimeout(restartTimerRef.current);
-        restartTimerRef.current = null;
-      }
-      if (nativeWatchdogRef.current) {
-        window.clearTimeout(nativeWatchdogRef.current);
-        nativeWatchdogRef.current = null;
-      }
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.abort();
-        } catch {
-          // Ignore
-        }
-        recognitionRef.current = null;
-      }
-
-      cleanupWhisperStream();
-      setEngineMode('whisper');
-      setNativeStalled(false);
-      setInitializing(true);
-
-      let stream;
+  // High-Accuracy Local Whisper Engine (Whisper-Small WebGPU / Whisper-Base FP32 + VAD Trim + Gain Norm)
+  const startWhisperFallback = useCallback(async () => {
+    if (restartTimerRef.current) {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+    if (nativeWatchdogRef.current) {
+      window.clearTimeout(nativeWatchdogRef.current);
+      nativeWatchdogRef.current = null;
+    }
+    if (recognitionRef.current) {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-        });
+        recognitionRef.current.abort();
       } catch {
-        setInitializing(false);
-        wantListeningRef.current = false;
-        setListening(false);
-        setError(mapSpeechError('not-allowed'));
-        onFallbackRef.current?.();
-        return false;
+        // Ignore
       }
+      recognitionRef.current = null;
+    }
 
-      mediaStreamRef.current = stream;
-      wantListeningRef.current = true;
-      setListening(true);
+    cleanupWhisperStream();
+    setEngineMode('whisper');
+    setNativeStalled(false);
+    setInitializing(true);
+
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+    } catch {
       setInitializing(false);
-      setError('');
+      wantListeningRef.current = false;
+      setListening(false);
+      setError(mapSpeechError('not-allowed'));
+      onFallbackRef.current?.();
+      return false;
+    }
 
-      setModelProgress((prev) => (prev === 100 ? 100 : 1));
-      getWhisperTranscriber((pct) => setModelProgress(pct))
-        .then(() => setModelProgress(100))
-        .catch(() => {
-          setError(
-            'Gagal mengunduh model suara lokal. Pastikan internet aktif atau gunakan Google Chrome.',
-          );
-        });
+    mediaStreamRef.current = stream;
+    wantListeningRef.current = true;
+    setListening(true);
+    setInitializing(false);
+    setError('');
 
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      const audioCtx = new AudioCtx();
-      if (audioCtx.state === 'suspended') {
-        audioCtx.resume().catch(() => {});
+    setModelProgress((prev) => (prev === 100 ? 100 : 1));
+    getWhisperTranscriber((pct) => setModelProgress(pct))
+      .then(() => setModelProgress(100))
+      .catch(() => {
+        setError(
+          'Gagal mengunduh model suara akurat. Pastikan internet aktif atau gunakan Google Chrome / Microsoft Edge.',
+        );
+      });
+
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const audioCtx = new AudioCtx();
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    audioCtxRef.current = audioCtx;
+    const source = audioCtx.createMediaStreamSource(stream);
+    const analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 512;
+    source.connect(analyser);
+    const dataArray = new Uint8Array(analyser.frequencyBinCount);
+
+    const startRecorderSegment = () => {
+      if (!wantListeningRef.current || !mediaStreamRef.current) return;
+      chunksRef.current = [];
+      speechDetectedInChunkRef.current = false;
+      lastVoiceAtRef.current = Date.now();
+
+      let recorder;
+      try {
+        const mimeType = MediaRecorder.isTypeSupported?.('audio/webm;codecs=opus')
+          ? 'audio/webm;codecs=opus'
+          : undefined;
+        recorder = mimeType
+          ? new MediaRecorder(mediaStreamRef.current, { mimeType, audioBitsPerSecond: 128000 })
+          : new MediaRecorder(mediaStreamRef.current);
+      } catch {
+        setError('Perekam audio tidak didukung di browser ini. Gunakan Mode Ketik.');
+        stopListening(true);
+        return;
       }
-      audioCtxRef.current = audioCtx;
-      const source = audioCtx.createMediaStreamSource(stream);
-      const analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 512;
-      source.connect(analyser);
-      const dataArray = new Uint8Array(analyser.frequencyBinCount);
 
-      const startRecorderSegment = () => {
-        if (!wantListeningRef.current || !mediaStreamRef.current) return;
+      mediaRecorderRef.current = recorder;
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) {
+          chunksRef.current.push(e.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        const recordedChunks = chunksRef.current;
+        const hadVoice = speechDetectedInChunkRef.current;
         chunksRef.current = [];
         speechDetectedInChunkRef.current = false;
-        lastVoiceAtRef.current = Date.now();
 
-        let recorder;
-        try {
-          recorder = new MediaRecorder(mediaStreamRef.current);
-        } catch {
-          setError('Perekam audio browser tidak didukung. Gunakan Mode Ketik.');
-          stopListening(true);
+        const shouldContinue = wantListeningRef.current;
+        if (shouldContinue && mediaStreamRef.current) {
+          startRecorderSegment();
+        } else {
+          cleanupWhisperStream();
+        }
+
+        if (!hadVoice || recordedChunks.length === 0) {
           return;
         }
 
-        mediaRecorderRef.current = recorder;
-        recorder.ondataavailable = (e) => {
-          if (e.data && e.data.size > 0) {
-            chunksRef.current.push(e.data);
-          }
-        };
-
-        recorder.onstop = async () => {
-          const recordedChunks = chunksRef.current;
-          const hadVoice = speechDetectedInChunkRef.current;
-          chunksRef.current = [];
-          speechDetectedInChunkRef.current = false;
-
-          const shouldContinue = wantListeningRef.current;
-          if (shouldContinue && mediaStreamRef.current) {
-            startRecorderSegment();
-          } else {
-            cleanupWhisperStream();
-          }
-
-          if (!hadVoice || recordedChunks.length === 0) {
+        const blob = new Blob(recordedChunks, { type: recorder.mimeType || 'audio/webm' });
+        setTranscribing(true);
+        setInterimText('Menerjemahkan rekaman suara ke teks Bahasa Indonesia...');
+        try {
+          const pcm16k = await prepareClean16kSpeech(blob);
+          if (!pcm16k) {
+            setInterimText('');
             return;
           }
-
-          const blob = new Blob(recordedChunks, { type: recorder.mimeType || 'audio/webm' });
-          setTranscribing(true);
-          setInterimText('Memproses ucapan Bahasa Indonesia...');
-          try {
-            const transcriber = await getWhisperTranscriber((pct) => setModelProgress(pct));
-            setModelProgress(100);
-            const pcm16k = await blobTo16kHzFloat32(blob);
-            const out = await transcriber(pcm16k, {
-              language: 'indonesian',
-              task: 'transcribe',
-            });
-            const text = (out?.text || '').trim();
-            setInterimText('');
-            if (text && !/^\[.*\]$|^\(.*\)$/.test(text)) {
-              onFinalRef.current?.(text);
-            }
-          } catch {
-            setInterimText('');
-            setError('Gagal memproses rekaman suara. Coba bicara ulang atau ketik langsung.');
-          } finally {
-            setTranscribing(false);
-          }
-        };
-
-        recorder.start(250);
+          const transcriber = await getWhisperTranscriber((pct) => setModelProgress(pct));
+          setModelProgress(100);
+          const out = await transcriber(pcm16k, {
+            language: 'indonesian',
+            task: 'transcribe',
+            chunk_length_s: 30,
+            stride_length_s: 5,
+            return_timestamps: false,
+          });
+          setInterimText('');
+          emitCleanSegment(out?.text || '');
+        } catch {
+          setInterimText('');
+          setError('Gagal memproses suara. Ucapkan dengan jelas di dekat mic atau gunakan Mode Ketik.');
+        } finally {
+          setTranscribing(false);
+        }
       };
 
-      startRecorderSegment();
+      recorder.start(250);
+    };
 
-      const tick = () => {
-        if (!audioCtxRef.current || !wantListeningRef.current) return;
-        analyser.getByteTimeDomainData(dataArray);
-        let sumSq = 0;
-        for (let i = 0; i < dataArray.length; i += 1) {
-          const norm = (dataArray[i] - 128) / 128;
-          sumSq += norm * norm;
+    startRecorderSegment();
+
+    const tick = () => {
+      if (!audioCtxRef.current || !wantListeningRef.current) return;
+      analyser.getByteTimeDomainData(dataArray);
+      let sumSq = 0;
+      for (let i = 0; i < dataArray.length; i += 1) {
+        const norm = (dataArray[i] - 128) / 128;
+        sumSq += norm * norm;
+      }
+      const rms = Math.sqrt(sumSq / dataArray.length);
+      const pct = Math.min(100, Math.round(rms * 380));
+      setMicLevel(pct);
+
+      const now = Date.now();
+      if (rms > 0.022) {
+        speechDetectedInChunkRef.current = true;
+        lastVoiceAtRef.current = now;
+        setSpeechActive(true);
+      } else if (now - lastVoiceAtRef.current > 450) {
+        setSpeechActive(false);
+      }
+
+      // Wait 1.95s of silence after speech so natural mid-sentence pauses don't chop sentences!
+      if (
+        speechDetectedInChunkRef.current &&
+        now - lastVoiceAtRef.current > 1950 &&
+        mediaRecorderRef.current?.state === 'recording'
+      ) {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Ignore
         }
-        const rms = Math.sqrt(sumSq / dataArray.length);
-        const pct = Math.min(100, Math.round(rms * 380));
-        setMicLevel(pct);
+      }
 
-        const now = Date.now();
-        if (rms > 0.02) {
-          speechDetectedInChunkRef.current = true;
-          lastVoiceAtRef.current = now;
-          setSpeechActive(true);
-        } else if (now - lastVoiceAtRef.current > 400) {
-          setSpeechActive(false);
-        }
-
-        if (
-          speechDetectedInChunkRef.current &&
-          now - lastVoiceAtRef.current > 1450 &&
-          mediaRecorderRef.current?.state === 'recording'
-        ) {
-          try {
-            mediaRecorderRef.current.stop();
-          } catch {
-            // Ignore
-          }
-        }
-
-        rafRef.current = window.requestAnimationFrame(tick);
-      };
       rafRef.current = window.requestAnimationFrame(tick);
+    };
+    rafRef.current = window.requestAnimationFrame(tick);
 
-      return true;
-    },
-    [cleanupWhisperStream, stopListening],
-  );
+    return true;
+  }, [cleanupWhisperStream, emitCleanSegment, stopListening]);
 
-  // Primary Mode: Native Web Speech API (Short-turn auto-restarting loop + Edge/Safari interim flush)
+  // Primary Engine: Continuous Full-Sentence Native Cloud SpeechRecognition (id-ID)
   const startListening = useCallback(async () => {
     if (!window.isSecureContext) {
       setError(
-        'Mikrofon browser hanya aktif di URL HTTPS atau localhost. Buka lewat link HTTPS GitHub Pages atau localhost.',
+        'Mikrofon browser hanya aktif pada koneksi aman (HTTPS / localhost).',
       );
       onFallbackRef.current?.();
       return false;
@@ -411,18 +558,16 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
     setInterimText('');
     setNativeStalled(false);
     pendingInterimRef.current = '';
-    emptyNativeCyclesRef.current = 0;
 
     const Ctor = getRecognitionCtor();
     const isBrave = typeof navigator !== 'undefined' && Boolean(navigator.brave);
-    const isEdge = typeof navigator !== 'undefined' && /\bEdg\//.test(navigator.userAgent || '');
 
-    // Brave & Firefox lack working Google Web Speech endpoints; Edge on Windows often has OS Online Speech disabled
+    // Only jump straight to Whisper if SpeechRecognition API is absent (Firefox) or Brave blocks Google APIs
     if (!Ctor || isBrave) {
       return startWhisperFallback();
     }
 
-    // One-time pre-flight getUserMedia check so browser permission dialog completes BEFORE SpeechRecognition starts
+    // Ensure mic permission dialog finishes BEFORE SpeechRecognition starts
     if (!permissionCheckedRef.current && navigator.mediaDevices?.getUserMedia) {
       setInitializing(true);
       try {
@@ -443,18 +588,14 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
     setListening(true);
     gotAnyNativeResultRef.current = false;
 
-    // Watchdog: if native SpeechRecognition produces 0 words within 5.5s (common on Edge when Windows Speech is off),
-    // surface 1-click Whisper switch (or auto-switch on Edge)
+    // Gentle non-destructive helper prompt if 8s pass with zero native events (e.g. Opera GX)
     nativeWatchdogRef.current = window.setTimeout(() => {
-      if (!wantListeningRef.current || gotAnyNativeResultRef.current) return;
-      if (isEdge) {
-        startWhisperFallback();
-      } else {
+      if (wantListeningRef.current && !gotAnyNativeResultRef.current) {
         setNativeStalled(true);
       }
-    }, 5500);
+    }, 8000);
 
-    const launchCycle = () => {
+    const launchContinuousSession = () => {
       if (!wantListeningRef.current) return;
       const RecCtor = getRecognitionCtor();
       if (!RecCtor) return;
@@ -462,10 +603,10 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
       const rec = new RecCtor();
       rec.lang = langFallbackRef.current;
       rec.interimResults = true;
-      rec.continuous = false;
-      rec.maxAlternatives = 1;
+      rec.continuous = true; // Full-sentence context prevents mid-word syllable chopping!
+      rec.maxAlternatives = 3;
 
-      let emittedFinalInCycle = false;
+      let processedCount = 0;
 
       rec.onstart = () => {
         if (!wantListeningRef.current) {
@@ -489,7 +630,6 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
 
       rec.onresult = (event) => {
         gotAnyNativeResultRef.current = true;
-        emptyNativeCyclesRef.current = 0;
         setNativeStalled(false);
         if (nativeWatchdogRef.current) {
           window.clearTimeout(nativeWatchdogRef.current);
@@ -497,41 +637,44 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
         }
 
         let interimBuf = '';
-        let finalBuf = '';
-        for (let i = event.resultIndex || 0; i < event.results.length; i += 1) {
-          const res = event.results[i];
-          const txt = res?.[0]?.transcript?.trim() || '';
-          if (!txt) continue;
-          if (res.isFinal) {
-            finalBuf += (finalBuf ? ' ' : '') + txt;
-          } else {
-            interimBuf += (interimBuf ? ' ' : '') + txt;
+        for (let i = processedCount; i < event.results.length; i += 1) {
+          const result = event.results[i];
+          // Pick highest-confidence non-empty alternative
+          let bestTranscript = '';
+          let bestConf = -1;
+          for (let a = 0; a < result.length; a += 1) {
+            const alt = result[a];
+            const t = alt?.transcript?.trim() || '';
+            const c = typeof alt?.confidence === 'number' ? alt.confidence : 0;
+            if (t && c >= bestConf) {
+              bestConf = c;
+              bestTranscript = t;
+            }
+          }
+          if (!bestTranscript && result[0]?.transcript) {
+            bestTranscript = result[0].transcript.trim();
+          }
+
+          if (result.isFinal) {
+            processedCount = i + 1;
+            pendingInterimRef.current = '';
+            if (bestTranscript) {
+              emitCleanSegment(bestTranscript);
+            }
+          } else if (bestTranscript) {
+            interimBuf += (interimBuf ? ' ' : '') + bestTranscript;
           }
         }
 
-        if (finalBuf) {
-          emittedFinalInCycle = true;
-          pendingInterimRef.current = '';
-          setInterimText('');
-          onFinalRef.current?.(finalBuf);
-        } else {
-          pendingInterimRef.current = interimBuf;
-          setInterimText(interimBuf);
-        }
+        pendingInterimRef.current = interimBuf;
+        setInterimText(interimBuf);
       };
 
       rec.onerror = (event) => {
         const code = event?.error;
         setSpeechActive(false);
 
-        if (code === 'aborted') return;
-
-        if (code === 'no-speech') {
-          emptyNativeCyclesRef.current += 1;
-          if (isEdge && !gotAnyNativeResultRef.current && emptyNativeCyclesRef.current >= 1) {
-            recognitionRef.current = null;
-            startWhisperFallback();
-          }
+        if (code === 'aborted' || code === 'no-speech') {
           return;
         }
 
@@ -540,6 +683,7 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
           return;
         }
 
+        // Opera GX / Brave / Edge w/ disabled OS speech throws network or service-not-allowed -> switch to Whisper
         if (
           code === 'network' ||
           code === 'service-not-allowed' ||
@@ -566,14 +710,14 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
           recognitionRef.current = null;
         }
 
-        if (!emittedFinalInCycle && pendingInterimRef.current.trim()) {
+        if (pendingInterimRef.current.trim()) {
           flushPendingInterim();
         }
 
         if (wantListeningRef.current) {
           restartTimerRef.current = window.setTimeout(() => {
-            launchCycle();
-          }, 90);
+            launchContinuousSession();
+          }, 120);
         } else {
           setListening(false);
         }
@@ -588,9 +732,9 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
       }
     };
 
-    launchCycle();
+    launchContinuousSession();
     return true;
-  }, [flushPendingInterim, startWhisperFallback, stopListening]);
+  }, [emitCleanSegment, flushPendingInterim, startWhisperFallback, stopListening]);
 
   const switchToFallbackEngine = useCallback(() => {
     stopListening(true);

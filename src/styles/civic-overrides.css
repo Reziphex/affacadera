@@ -1,0 +1,377 @@
+/* ==========================================================================
+   Anti-Slop Civic Design System Overrides (Shadcn / Linear / GOV.UK Aesthetic)
+   ========================================================================== */
+
+body {
+  background: var(--bg-canvas-top) !important;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Remove cartoon wallpaper backdrops & fake macOS traffic-light dots */
+.botanical-backdrop,
+.os-dots {
+  display: none !important;
+}
+
+.os-widget-bar {
+  padding-bottom: 6px !important;
+  margin-bottom: 8px !important;
+  border-bottom: 1px solid var(--border-color) !important;
+}
+
+.os-code {
+  font-family: var(--font-body) !important;
+  font-size: 0.72rem !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.05em !important;
+  color: #64748b !important;
+}
+
+/* Crisp Solid Header & Official Logo Frame */
+.demo-banner {
+  background: #0b2559 !important;
+  color: #e2e8f0 !important;
+  font-weight: 600 !important;
+  font-size: 0.72rem !important;
+  letter-spacing: 0.02em !important;
+  padding: 6px 14px !important;
+}
+
+.site-head {
+  background: #ffffff !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
+}
+
+.brand-mark {
+  width: 38px !important;
+  height: 38px !important;
+  border-radius: 9px !important;
+  border: 1px solid #e2e8f0 !important;
+  background: #ffffff !important;
+  padding: 3px !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.brand-mark img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.brand-name {
+  color: #0b2559 !important;
+  font-weight: 700 !important;
+  font-size: 1.08rem !important;
+  letter-spacing: -0.02em !important;
+}
+
+/* Clean Shadcn-style Buttons & Inputs */
+.btn {
+  border-radius: 8px !important;
+  min-height: 40px !important;
+  padding: 8px 14px !important;
+  font-weight: 600 !important;
+  font-size: 0.85rem !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease !important;
+}
+
+.btn:hover:not(:disabled) {
+  transform: none !important;
+}
+
+.btn-primary {
+  background: #0b2559 !important;
+  border: 1px solid #0b2559 !important;
+  color: #ffffff !important;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: #14357a !important;
+  border-color: #14357a !important;
+}
+
+.btn-mint {
+  background: #15803d !important;
+  border: 1px solid #15803d !important;
+  color: #ffffff !important;
+}
+
+.btn-mint:hover:not(:disabled) {
+  background: #166534 !important;
+}
+
+.btn-soft {
+  background: #ffffff !important;
+  border: 1px solid #cbd5e1 !important;
+  color: #0f172a !important;
+}
+
+.btn-soft:hover:not(:disabled) {
+  background: #f8fafc !important;
+  border-color: #94a3b8 !important;
+}
+
+.btn-danger {
+  background: #dc2626 !important;
+  border: 1px solid #dc2626 !important;
+  color: #ffffff !important;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: #b91c1c !important;
+}
+
+.text-scale-label,
+.auto-send-toggle {
+  border-radius: 8px !important;
+  background: #f8fafc !important;
+  border: 1px solid #cbd5e1 !important;
+  min-height: 38px !important;
+  box-shadow: none !important;
+  font-weight: 600 !important;
+}
+
+/* Cards, Badges & QR Frame */
+.bento-card {
+  background: #ffffff !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 12px !important;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+  padding: 20px !important;
+}
+
+.badge {
+  border-radius: 6px !important;
+  font-weight: 600 !important;
+  font-size: 0.74rem !important;
+  padding: 3px 8px !important;
+  background: #f1f5f9 !important;
+  color: #334155 !important;
+  border: 1px solid #e2e8f0 !important;
+}
+
+.badge.good {
+  background: #f0fdf4 !important;
+  color: #166534 !important;
+  border-color: #bbf7d0 !important;
+}
+
+.badge.warn {
+  background: #fffbeb !important;
+  color: #92400e !important;
+  border-color: #fde68a !important;
+}
+
+.badge.bad {
+  background: #fef2f2 !important;
+  color: #991b1b !important;
+  border-color: #fecaca !important;
+}
+
+.qr-frame {
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 12px !important;
+  padding: 16px !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+  background: #ffffff !important;
+}
+
+.qr-url-pill {
+  background: #f8fafc !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 6px !important;
+  color: #334155 !important;
+  font-size: 0.75rem !important;
+}
+
+/* Clean Typographic Role Avatars & Chat Stream */
+.chat-log {
+  background: #f8fafc !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 10px !important;
+  padding: 14px !important;
+}
+
+.chat-bubble-wrap {
+  align-items: flex-start !important;
+  gap: 10px !important;
+}
+
+.role-monogram {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  flex: none;
+  margin-top: 2px;
+}
+
+.role-monogram.staff {
+  background: #0b2559;
+  color: #ffffff;
+}
+
+.role-monogram.visitor {
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+}
+
+.bubble {
+  border-radius: 10px !important;
+  border: 1px solid #e2e8f0 !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
+}
+
+.chat-bubble-wrap.staff .bubble {
+  background: #ffffff !important;
+}
+
+.chat-bubble-wrap.visitor .bubble {
+  background: #eff6ff !important;
+  border-color: #bfdbfe !important;
+}
+
+textarea,
+input[type="text"] {
+  background: #ffffff !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 8px !important;
+  box-shadow: none !important;
+}
+
+textarea:focus,
+input[type="text"]:focus {
+  border-color: #1d63dc !important;
+  outline: 2px solid rgba(29, 99, 220, 0.18) !important;
+  outline-offset: 0 !important;
+}
+
+.template-card,
+.choice-card,
+.doc-card,
+.kpi-tile,
+.scholar-card,
+.composer-card,
+.summary-card {
+  background: #ffffff !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 10px !important;
+  box-shadow: none !important;
+}
+
+.template-card.selected,
+.choice-card.selected {
+  border-color: #1d63dc !important;
+  background: #f8faff !important;
+  box-shadow: 0 0 0 1px #1d63dc !important;
+}
+
+.step-pill {
+  border-radius: 8px !important;
+}
+
+.step-pill.current {
+  background: #0b2559 !important;
+  color: #ffffff !important;
+}
+
+/* Clean Empty & Welcome States */
+.civic-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 28px 18px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
+  gap: 10px;
+}
+
+.civic-empty-state.compact {
+  padding: 20px 16px;
+}
+
+.civic-icon-badge {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  color: #0b2559;
+}
+
+.civic-icon-badge.verified {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+  color: #15803d;
+}
+
+.civic-brand-emblem {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.civic-empty-copy strong {
+  display: block;
+  font-size: 0.98rem;
+  color: #0f172a;
+}
+
+.civic-empty-copy p {
+  font-size: 0.84rem;
+  color: #475569;
+  max-width: 440px;
+  margin-top: 4px;
+}
+
+.civic-welcome-banner {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.civic-welcome-logo {
+  width: 56px;
+  height: 56px;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  padding: 6px;
+  object-fit: contain;
+  flex: none;
+}
+
+.chat-empty img,
+.mascot-recovery-row img,
+.scholar-card img {
+  display: none !important;
+}
+
+.chat-empty {
+  padding: 28px 16px !important;
+}
+
+.quick-chip,
+.quick-chip-pair {
+  border-radius: 8px !important;
+}

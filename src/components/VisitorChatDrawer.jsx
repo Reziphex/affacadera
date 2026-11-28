@@ -124,7 +124,7 @@ export default function VisitorChatDrawer({
             onClick={() => setIsOpen(true)}
           >
             <img
-              src={assetUrl('assets/characters/frog_02_scholar_guide.webp')}
+              src={assetUrl('assets/logo.png')}
               alt=""
               aria-hidden="true"
               className="visitor-toast-avatar"
@@ -161,7 +161,7 @@ export default function VisitorChatDrawer({
         >
           <span className="visitor-fab-avatar-wrap">
             <img
-              src={assetUrl('assets/characters/frog_02_scholar_guide.webp')}
+              src={assetUrl('assets/logo.png')}
               alt=""
               aria-hidden="true"
               className="visitor-fab-avatar"
@@ -195,7 +195,7 @@ export default function VisitorChatDrawer({
             <div className="visitor-drawer-head">
               <div className="visitor-drawer-title-wrap">
                 <img
-                  src={assetUrl('assets/characters/frog_02_scholar_guide.webp')}
+                  src={assetUrl('assets/logo.png')}
                   alt=""
                   aria-hidden="true"
                   className="visitor-drawer-frog"

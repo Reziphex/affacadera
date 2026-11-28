@@ -31,6 +31,8 @@ export default function ConversationStage({
   const [autoSendSpeech, setAutoSendSpeech] = useState(true);
   const [showPresets, setShowPresets] = useState(false);
   const [corrections, setCorrections] = useState({});
+  const [editingMsgId, setEditingMsgId] = useState(null);
+  const [editingText, setEditingText] = useState('');
   const [readTogetherMsg, setReadTogetherMsg] = useState(null);
   const [noiseFallbackActive, setNoiseFallbackActive] = useState(false);
 
@@ -265,21 +267,63 @@ export default function ConversationStage({
                 key={msg.id}
                 className={`chat-bubble-wrap ${msg.role} ${isOpen ? 'flagged' : ''}`}
               >
-                <img
-                  src={avatar}
-                  alt=""
+                <span
                   aria-hidden="true"
-                  className={`avatar-overlap avatar-frog ${
-                    isStaff ? 'staff-frog' : 'visitor-frog'
-                  }`}
-                />
+                  className={`role-monogram ${isStaff ? 'staff' : 'visitor'}`}
+                >
+                  {isStaff ? 'PTG' : 'PGJ'}
+                </span>
                 <article className="bubble">
                   <div className="bubble-head">
                     <span className="speaker-name">{label}</span>
                     <span className="badge">{sourceTag}</span>
                   </div>
 
-                  <p className="bubble-text">{msg.text}</p>
+                  {editingMsgId === msg.id ? (
+                    <div className="stack" style={{ marginTop: 6, marginBottom: 6 }}>
+                      <textarea
+                        rows={2}
+                        aria-label="Edit teks pesan petugas"
+                        value={editingText}
+                        onChange={(e) => setEditingText(e.target.value)}
+                      />
+                      <div className="bubble-actions">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={!editingText.trim()}
+                          onClick={() => {
+                            const cleanEdit = editingText.trim();
+                            if (cleanEdit) {
+                              onUpdate((old) =>
+                                invalidateTeach(old, {
+                                  messages: old.messages.map((m) =>
+                                    m.id === msg.id ? { ...m, text: cleanEdit } : m,
+                                  ),
+                                }),
+                              );
+                            }
+                            setEditingMsgId(null);
+                            setEditingText('');
+                          }}
+                        >
+                          Simpan Koreksi
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-soft"
+                          onClick={() => {
+                            setEditingMsgId(null);
+                            setEditingText('');
+                          }}
+                        >
+                          Batal
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="bubble-text">{msg.text}</p>
+                  )}
 
                   {isOpen && (
                     <span className="badge warn">
@@ -304,6 +348,19 @@ export default function ConversationStage({
                     >
                       Perbesar Teks
                     </button>
+
+                    {effectiveRole === 'staff' && isStaff && editingMsgId !== msg.id && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-soft"
+                        onClick={() => {
+                          setEditingMsgId(msg.id);
+                          setEditingText(msg.text);
+                        }}
+                      >
+                        Edit Teks
+                      </button>
+                    )}
 
                     {!isOpen && (
                       <button
@@ -400,7 +457,12 @@ export default function ConversationStage({
             role="status"
             aria-live="polite"
           >
-            <img src={peerFrogAvatar} alt="" aria-hidden="true" className="presence-frog" />
+            <span
+              aria-hidden="true"
+              className={`role-monogram ${peerIsStaff ? 'staff' : 'visitor'}`}
+            >
+              {peerIsStaff ? 'PTG' : 'PGJ'}
+            </span>
             <div className="presence-body">
               <div className="presence-head">
                 <span className="presence-label">{peerStatusText}</span>

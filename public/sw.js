@@ -2,33 +2,36 @@
 
 const scope = self.registration.scope;
 const cachePrefix = 'affacadera-static:' + scope + ':';
-const cacheName = cachePrefix + 'v2-vite-pwa';
+const cacheName = cachePrefix + 'v4-civic-logo';
 const indexUrl = new URL('index.html', scope).href;
 const staticUrls = [
   indexUrl,
-  new URL('manifest.webmanifest', scope).href,
-  new URL('assets/icons/pwa/icon-192.png', scope).href,
-  new URL('assets/icons/pwa/icon-512.png', scope).href,
-  new URL('assets/icons/pwa/icon-512-maskable.png', scope).href,
+  new URL('favicon.ico', scope).href,
+  new URL('assets/logo.png', scope).href,
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil((async () => {
-    const cache = await caches.open(cacheName);
-    await cache.addAll(staticUrls.map((file) => new Request(file, { cache: 'reload' })));
-  })());
+  self.skipWaiting();
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(cacheName);
+      await cache.addAll(staticUrls.map((file) => new Request(file, { cache: 'reload' })));
+    })(),
+  );
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil((async () => {
-    const names = await caches.keys();
-    await Promise.all(
-      names
-        .filter((name) => name.startsWith(cachePrefix) && name !== cacheName)
-        .map((name) => caches.delete(name)),
-    );
-    await self.clients.claim();
-  })());
+  event.waitUntil(
+    (async () => {
+      const names = await caches.keys();
+      await Promise.all(
+        names
+          .filter((name) => name.startsWith(cachePrefix) && name !== cacheName)
+          .map((name) => caches.delete(name)),
+      );
+      await self.clients.claim();
+    })(),
+  );
 });
 
 async function handleNavigation(request) {
@@ -40,17 +43,10 @@ async function handleNavigation(request) {
   }
 }
 
-async function handleStatic(request) {
-  const cache = await caches.open(cacheName);
-  return (await cache.match(request)) || (await fetch(request));
-}
-
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
   if (request.mode === 'navigate') {
     event.respondWith(handleNavigation(request));
-  } else if (staticUrls.includes(request.url)) {
-    event.respondWith(handleStatic(request));
   }
 });
