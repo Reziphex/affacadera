@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-
-const CLOUD_RELAY_BASE = 'https://ntfy.sh';
+import { createMqttRelay } from '../utils/mqttRelay';
 
 function playQueueChime() {
   try {
@@ -35,7 +34,7 @@ function buildCloudTopic(loketId, roomId) {
   const safeRoom = String(roomId || 'demo')
     .toLowerCase()
     .replace(/[^a-z0-9-]/g, '');
-  return `affacadera-v1-${safeLoket}-${safeRoom}`;
+  return `affacadera/v1/${safeLoket}/${safeRoom}`;
 }
 
 export function useLoketSync({ loketId = 'LOKET-01', roomId = 'demo', role = 'staff', visitorId = '' } = {}) {
@@ -51,6 +50,7 @@ export function useLoketSync({ loketId = 'LOKET-01', roomId = 'demo', role = 'st
   const revisionRef = useRef(-1);
   const prevQueueLenRef = useRef(0);
   const bcRef = useRef(null);
+  const mqttRef = useRef(null);
   const stateRef = useRef({ queue: [], activeSession: null, revision: 0 });
   const presenceTimerRef = useRef(null);
   const lastPresenceSentRef = useRef({ status: 'idle', previewText: '', at: 0 });
@@ -72,21 +72,16 @@ export function useLoketSync({ loketId = 'LOKET-01', roomId = 'demo', role = 'st
     }
   }, [queue, activeSession, visitorId]);
 
-  const publishCloud = useCallback(
-    async (payload) => {
-      try {
-        const envelope = { ...payload, _cid: clientIdRef.current };
-        // ?cache=no ensures zero message retention on the relay & avoids CORS preflight
-        await fetch(`${CLOUD_RELAY_BASE}/${encodeURIComponent(cloudTopic)}?cache=no`, {
-          method: 'POST',
-          body: JSON.stringify(envelope),
-        });
-      } catch {
-        // Network error; BroadcastChannel still handles same-device sync
-      }
-    },
-    [cloudTopic],
-  );
+  const publishCloud = useCallback((payload) => {
+    const relay = mqttRef.current;
+    if (!relay) return;
+    try {
+      const envelope = { ...payload, _cid: clientIdRef.current };
+      relay.publish(JSON.stringify(envelope));
+    } catch {
+      // BroadcastChannel still handles same-device sync
+    }
+  }, []);
 
   const clearPeerPresence = useCallback(() => {
     if (presenceTimerRef.current) {
@@ -157,7 +152,7 @@ export function useLoketSync({ loketId = 'LOKET-01', roomId = 'demo', role = 'st
     [loketId, role, visitorId, clearPeerPresence],
   );
 
-  // Authoritative state reducer executed by Staff in serverless (Cloud / BroadcastChannel) mode
+  // Authoritative state reducer executed by Staff in serverless (Cloud WSS / BroadcastChannel) mode
   const applyServerlessActionAsStaff = useCallback(
     (fullPayload) => {
       const nextRevision = (revisionRef.current < 0 ? 0 : revisionRef.current) + 1;
@@ -256,7 +251,7 @@ export function useLoketSync({ loketId = 'LOKET-01', roomId = 'demo', role = 'st
     };
   }, []);
 
-  // Retry VISITOR_JOIN_QUEUE every 3s if waiting and not yet acknowledged by Staff
+  // Retry VISITOR_JOIN_QUEUE every 2.5s if waiting and not yet acknowledged by Staff
   useEffect(() => {
     if (role !== 'visitor' || hasRelayApiRef.current) return undefined;
     const timer = window.setInterval(() => {
@@ -272,14 +267,13 @@ export function useLoketSync({ loketId = 'LOKET-01', roomId = 'demo', role = 'st
       const actionMsg = { type: 'ACTION', loketId, action: pending };
       bcRef.current?.postMessage(actionMsg);
       publishCloud(actionMsg);
-    }, 3000);
+    }, 2500);
     return () => window.clearInterval(timer);
   }, [role, loketId, visitorId, publishCloud]);
 
-  // Connect Local SSE Relay OR Zero-Retention Cloud SSE Relay + BroadcastChannel mirror
+  // Connect Local SSE Relay OR Zero-Retention Cloud WSS MQTT Relay + BroadcastChannel mirror
   useEffect(() => {
     let localEs = null;
-    let cloudEs = null;
     let closed = false;
 
     const handleIncomingMessage = (msg) => {
@@ -325,10 +319,10 @@ export function useLoketSync({ loketId = 'LOKET-01', roomId = 'demo', role = 'st
     }
 
     const startCloudRelay = () => {
-      if (closed || cloudEs) return;
-      try {
-        cloudEs = new EventSource(`${CLOUD_RELAY_BASE}/${encodeURIComponent(cloudTopic)}/sse`);
-        cloudEs.onopen = () => {
+      if (closed || mqttRef.current) return;
+      const relay = createMqttRelay({
+        topic: cloudTopic,
+        onOpen: () => {
           if (closed) return;
           setConnected(true);
           setTransport('cloud');
@@ -338,33 +332,26 @@ export function useLoketSync({ loketId = 'LOKET-01', roomId = 'demo', role = 'st
               publishCloud({ type: 'ACTION', loketId, action: pendingJoinRef.current });
             }
           }
-        };
-        cloudEs.onmessage = (event) => {
+        },
+        onMessage: (rawText) => {
+          if (closed) return;
           try {
-            const env = JSON.parse(event.data);
-            if (env?.event !== 'message' || typeof env.message !== 'string') return;
-            const parsed = JSON.parse(env.message);
+            const parsed = JSON.parse(rawText);
             handleIncomingMessage(parsed);
-            if (!closed) {
-              setConnected(true);
-              setTransport('cloud');
-            }
+            setConnected(true);
+            setTransport('cloud');
           } catch {
-            // Ignore non-JSON or keepalive frames
+            // Ignore malformed payload
           }
-        };
-        cloudEs.onerror = () => {
+        },
+        onError: () => {
           if (!closed && bc) {
             setTransport((prev) => (prev === 'cloud' ? 'cloud' : 'broadcast'));
             setConnected(true);
           }
-        };
-      } catch {
-        if (!closed && bc) {
-          setTransport('broadcast');
-          setConnected(true);
-        }
-      }
+        },
+      });
+      mqttRef.current = relay;
     };
 
     if (!hasRelayApiRef.current) {
@@ -372,7 +359,10 @@ export function useLoketSync({ loketId = 'LOKET-01', roomId = 'demo', role = 'st
       return () => {
         closed = true;
         clearPeerPresence();
-        if (cloudEs) cloudEs.close();
+        if (mqttRef.current) {
+          mqttRef.current.close();
+          mqttRef.current = null;
+        }
         if (bc) bc.close();
         bcRef.current = null;
       };
@@ -421,7 +411,10 @@ export function useLoketSync({ loketId = 'LOKET-01', roomId = 'demo', role = 'st
       closed = true;
       clearPeerPresence();
       if (localEs) localEs.close();
-      if (cloudEs) cloudEs.close();
+      if (mqttRef.current) {
+        mqttRef.current.close();
+        mqttRef.current = null;
+      }
       if (bc) bc.close();
       bcRef.current = null;
     };
@@ -462,13 +455,13 @@ export function useLoketSync({ loketId = 'LOKET-01', roomId = 'demo', role = 'st
         }
       }
 
-      // Serverless cross-device Cloud SSE + BroadcastChannel mode
+      // Serverless cross-device Cloud WSS MQTT + BroadcastChannel mode
       if (role === 'staff') {
         const snap = applyServerlessActionAsStaff(fullPayload);
         return { ok: true, data: snap };
       }
 
-      // Visitor sends action to Staff over Cloud SSE + BroadcastChannel
+      // Visitor sends action to Staff over Cloud WSS MQTT + BroadcastChannel
       if (fullPayload.type === 'VISITOR_JOIN_QUEUE') {
         pendingJoinRef.current = fullPayload;
       } else if (fullPayload.type === 'VISITOR_CANCEL_QUEUE') {
@@ -477,7 +470,7 @@ export function useLoketSync({ loketId = 'LOKET-01', roomId = 'demo', role = 'st
 
       const actionMsg = { type: 'ACTION', loketId, action: fullPayload, _cid: clientIdRef.current };
       bcRef.current?.postMessage(actionMsg);
-      await publishCloud(actionMsg);
+      publishCloud(actionMsg);
       return { ok: true };
     },
     [loketId, role, applySnapshot, applyServerlessActionAsStaff, publishCloud],
