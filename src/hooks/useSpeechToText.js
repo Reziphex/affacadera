@@ -55,16 +55,6 @@ export function normalizeIndonesianTranscript(raw) {
 
 let whisperPipelinePromise = null;
 
-async function hasWebGpuSupport() {
-  if (typeof navigator === 'undefined' || !navigator.gpu) return false;
-  try {
-    const adapter = await navigator.gpu.requestAdapter();
-    return Boolean(adapter);
-  } catch {
-    return false;
-  }
-}
-
 async function getWhisperTranscriber(onProgress) {
   if (!whisperPipelinePromise) {
     whisperPipelinePromise = (async () => {
@@ -72,28 +62,43 @@ async function getWhisperTranscriber(onProgress) {
         /* @vite-ignore */ 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.4.2'
       );
       mod.env.allowLocalModels = false;
-      const useGpu = await hasWebGpuSupport();
 
-      // Use Whisper-Small (244M) on WebGPU for near-human Indonesian accuracy,
-      // or Whisper-Base (74M, fp32 audio encoder) on WASM CPU
-      const modelId = useGpu ? 'onnx-community/whisper-small' : 'onnx-community/whisper-base';
-      const options = useGpu
-        ? {
-            device: 'webgpu',
-            dtype: { encoder_model: 'fp32', decoder_model_merged: 'q4' },
-          }
-        : {
+      // Always run on deterministic WASM (avoids Windows WebGPU q4 shader crashes).
+      // Primary: whisper-base (fp32 encoder + q8 decoder) for solid Indonesian accuracy;
+      // Fallback: whisper-tiny if memory or download fails.
+      const candidates = [
+        {
+          modelId: 'onnx-community/whisper-base',
+          options: {
+            device: 'wasm',
             dtype: { encoder_model: 'fp32', decoder_model_merged: 'q8' },
-          };
-
-      return mod.pipeline('automatic-speech-recognition', modelId, {
-        ...options,
-        progress_callback: (info) => {
-          if (info && typeof info.progress === 'number') {
-            onProgress?.(Math.round(info.progress));
-          }
+          },
         },
-      });
+        {
+          modelId: 'onnx-community/whisper-tiny',
+          options: {
+            device: 'wasm',
+            dtype: 'q8',
+          },
+        },
+      ];
+
+      let lastErr = null;
+      for (const candidate of candidates) {
+        try {
+          return await mod.pipeline('automatic-speech-recognition', candidate.modelId, {
+            ...candidate.options,
+            progress_callback: (info) => {
+              if (info && typeof info.progress === 'number') {
+                onProgress?.(Math.round(info.progress));
+              }
+            },
+          });
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      throw lastErr || new Error('Whisper model initialization failed');
     })().catch((err) => {
       whisperPipelinePromise = null;
       throw err;
@@ -103,85 +108,94 @@ async function getWhisperTranscriber(onProgress) {
 }
 
 /**
- * Decode recorded audio -> 16 kHz mono -> DC offset removal -> VAD silence trim -> Peak Gain Normalization (0.88).
- * Eliminates leading-silence Whisper hallucinations and boosts quiet laptop microphones!
+ * Resample raw Float32 PCM chunks directly from AudioContext sampleRate -> 16 kHz mono,
+ * then apply DC offset removal -> VAD silence trim -> Peak Gain Normalization (0.88).
+ * Eliminates MediaRecorder / decodeAudioData EncodingError across all browsers!
  */
-async function prepareClean16kSpeech(blob) {
-  const arrayBuffer = await blob.arrayBuffer();
-  const AudioCtx = window.AudioContext || window.webkitAudioContext;
-  const tempCtx = new AudioCtx();
-  try {
-    const decoded = await tempCtx.decodeAudioData(arrayBuffer.slice(0));
-    const targetRate = 16000;
-    const frameCount = Math.max(1, Math.ceil(decoded.duration * targetRate));
-    const offline = new OfflineAudioContext(1, frameCount, targetRate);
-    const source = offline.createBufferSource();
-    source.buffer = decoded;
-    source.connect(offline.destination);
-    source.start(0);
-    const rendered = await offline.startRendering();
-    const raw = rendered.getChannelData(0);
+function prepareClean16kFromPcm(pcmChunks, inputSampleRate) {
+  if (!pcmChunks || pcmChunks.length === 0) return null;
+  let totalLen = 0;
+  for (let i = 0; i < pcmChunks.length; i += 1) totalLen += pcmChunks[i].length;
+  if (totalLen < Math.round(inputSampleRate * 0.15)) return null;
 
-    if (raw.length < 1600) return null; // Ignore < 0.1s clicks
-
-    // 1. Remove DC offset
-    let mean = 0;
-    for (let i = 0; i < raw.length; i += 1) mean += raw[i];
-    mean /= raw.length;
-
-    const centered = new Float32Array(raw.length);
-    let maxAbs = 0;
-    for (let i = 0; i < raw.length; i += 1) {
-      const v = raw[i] - mean;
-      centered[i] = v;
-      const a = Math.abs(v);
-      if (a > maxAbs) maxAbs = a;
-    }
-
-    if (maxAbs < 0.01) return null; // Pure silence
-
-    // 2. Frame-level VAD trim (20ms = 320 samples) with 320ms pre-pad & 400ms post-pad
-    const win = 320;
-    const energyThreshold = Math.max(0.008, maxAbs * 0.08);
-    let firstVoiceSample = -1;
-    let lastVoiceSample = -1;
-
-    for (let start = 0; start + win <= centered.length; start += win) {
-      let sumSq = 0;
-      for (let j = start; j < start + win; j += 1) {
-        sumSq += centered[j] * centered[j];
-      }
-      const rms = Math.sqrt(sumSq / win);
-      if (rms >= energyThreshold) {
-        if (firstVoiceSample === -1) firstVoiceSample = start;
-        lastVoiceSample = start + win;
-      }
-    }
-
-    if (firstVoiceSample === -1) return null;
-
-    const trimStart = Math.max(0, firstVoiceSample - Math.round(0.32 * targetRate));
-    const trimEnd = Math.min(centered.length, lastVoiceSample + Math.round(0.4 * targetRate));
-    const trimmed = centered.subarray(trimStart, trimEnd);
-
-    if (trimmed.length < 3200) return null; // < 0.2s noise burst
-
-    // 3. Peak normalize to 0.88 for crisp mel-spectrogram dynamic range
-    let trimPeak = 0;
-    for (let i = 0; i < trimmed.length; i += 1) {
-      const a = Math.abs(trimmed[i]);
-      if (a > trimPeak) trimPeak = a;
-    }
-    const gain = trimPeak > 0.001 ? Math.min(12.0, 0.88 / trimPeak) : 1.0;
-    const normalized = new Float32Array(trimmed.length);
-    for (let i = 0; i < trimmed.length; i += 1) {
-      normalized[i] = Math.max(-1, Math.min(1, trimmed[i] * gain));
-    }
-
-    return normalized;
-  } finally {
-    tempCtx.close().catch(() => {});
+  const merged = new Float32Array(totalLen);
+  let writeOffset = 0;
+  for (let i = 0; i < pcmChunks.length; i += 1) {
+    merged.set(pcmChunks[i], writeOffset);
+    writeOffset += pcmChunks[i].length;
   }
+
+  // Linear downsample to 16,000 Hz
+  const targetRate = 16000;
+  const ratio = inputSampleRate / targetRate;
+  const outLen = Math.max(1, Math.floor(merged.length / ratio));
+  const raw = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i += 1) {
+    const srcPos = i * ratio;
+    const idx = Math.floor(srcPos);
+    const frac = srcPos - idx;
+    const s0 = merged[idx] || 0;
+    const s1 = merged[Math.min(idx + 1, merged.length - 1)] || 0;
+    raw[i] = s0 + (s1 - s0) * frac;
+  }
+
+  if (raw.length < 1600) return null; // Ignore < 0.1s clicks
+
+  // 1. Remove DC offset
+  let mean = 0;
+  for (let i = 0; i < raw.length; i += 1) mean += raw[i];
+  mean /= raw.length;
+
+  const centered = new Float32Array(raw.length);
+  let maxAbs = 0;
+  for (let i = 0; i < raw.length; i += 1) {
+    const v = raw[i] - mean;
+    centered[i] = v;
+    const a = Math.abs(v);
+    if (a > maxAbs) maxAbs = a;
+  }
+
+  if (maxAbs < 0.006) return null; // Pure silence
+
+  // 2. Frame-level VAD trim (20ms = 320 samples) with 320ms pre-pad & 400ms post-pad
+  const win = 320;
+  const energyThreshold = Math.max(0.005, maxAbs * 0.07);
+  let firstVoiceSample = -1;
+  let lastVoiceSample = -1;
+
+  for (let start = 0; start + win <= centered.length; start += win) {
+    let sumSq = 0;
+    for (let j = start; j < start + win; j += 1) {
+      sumSq += centered[j] * centered[j];
+    }
+    const rms = Math.sqrt(sumSq / win);
+    if (rms >= energyThreshold) {
+      if (firstVoiceSample === -1) firstVoiceSample = start;
+      lastVoiceSample = start + win;
+    }
+  }
+
+  if (firstVoiceSample === -1) return null;
+
+  const trimStart = Math.max(0, firstVoiceSample - Math.round(0.32 * targetRate));
+  const trimEnd = Math.min(centered.length, lastVoiceSample + Math.round(0.4 * targetRate));
+  const trimmed = centered.subarray(trimStart, trimEnd);
+
+  if (trimmed.length < 3200) return null; // < 0.2s noise burst
+
+  // 3. Peak normalize to 0.88 for crisp mel-spectrogram dynamic range
+  let trimPeak = 0;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const a = Math.abs(trimmed[i]);
+    if (a > trimPeak) trimPeak = a;
+  }
+  const gain = trimPeak > 0.001 ? Math.min(12.0, 0.88 / trimPeak) : 1.0;
+  const normalized = new Float32Array(trimmed.length);
+  for (let i = 0; i < trimmed.length; i += 1) {
+    normalized[i] = Math.max(-1, Math.min(1, trimmed[i] * gain));
+  }
+
+  return normalized;
 }
 
 function mapSpeechError(code) {
@@ -272,10 +286,11 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
   const gotAnyNativeResultRef = useRef(false);
 
   const mediaStreamRef = useRef(null);
-  const mediaRecorderRef = useRef(null);
+  const processorRef = useRef(null);
   const audioCtxRef = useRef(null);
   const rafRef = useRef(null);
-  const chunksRef = useRef([]);
+  const pcmChunksRef = useRef([]);
+  const flushPcmUtteranceRef = useRef(null);
   const speechDetectedInChunkRef = useRef(false);
   const lastVoiceAtRef = useRef(0);
 
@@ -314,14 +329,16 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
       window.cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+    if (processorRef.current) {
       try {
-        mediaRecorderRef.current.stop();
+        processorRef.current.disconnect();
       } catch {
         // Ignore
       }
+      processorRef.current.onaudioprocess = null;
+      processorRef.current = null;
     }
-    mediaRecorderRef.current = null;
+    flushPcmUtteranceRef.current = null;
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((t) => t.stop());
       mediaStreamRef.current = null;
@@ -330,6 +347,8 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
       audioCtxRef.current.close().catch(() => {});
       audioCtxRef.current = null;
     }
+    pcmChunksRef.current = [];
+    speechDetectedInChunkRef.current = false;
     setMicLevel(0);
     setSpeechActive(false);
   }, []);
@@ -349,18 +368,11 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
         nativeWatchdogRef.current = null;
       }
 
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
-        if (abort) {
-          chunksRef.current = [];
-          speechDetectedInChunkRef.current = false;
-          cleanupWhisperStream();
-        } else {
-          try {
-            mediaRecorderRef.current.stop();
-          } catch {
-            cleanupWhisperStream();
-          }
+      if (processorRef.current) {
+        if (!abort && speechDetectedInChunkRef.current) {
+          flushPcmUtteranceRef.current?.(false);
         }
+        cleanupWhisperStream();
       } else {
         cleanupWhisperStream();
       }
@@ -471,88 +483,73 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
       audioCtx.resume().catch(() => {});
     }
     audioCtxRef.current = audioCtx;
+    const inputSampleRate = audioCtx.sampleRate || 48000;
     const source = audioCtx.createMediaStreamSource(stream);
     const analyser = audioCtx.createAnalyser();
     analyser.fftSize = 512;
     source.connect(analyser);
-    const dataArray = new Uint8Array(analyser.frequencyBinCount);
 
-    const startRecorderSegment = () => {
-      if (!wantListeningRef.current || !mediaStreamRef.current) return;
-      chunksRef.current = [];
+    // Direct Web Audio PCM capture (zero MediaRecorder / decodeAudioData failures!)
+    const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+    const silentGain = audioCtx.createGain();
+    silentGain.gain.value = 0;
+    source.connect(processor);
+    processor.connect(silentGain);
+    silentGain.connect(audioCtx.destination);
+    processorRef.current = processor;
+
+    pcmChunksRef.current = [];
+    speechDetectedInChunkRef.current = false;
+    lastVoiceAtRef.current = Date.now();
+
+    processor.onaudioprocess = (ev) => {
+      if (!wantListeningRef.current) return;
+      const input = ev.inputBuffer.getChannelData(0);
+      // Copy buffer slice so Web Audio can reuse the underlying memory safely
+      pcmChunksRef.current.push(new Float32Array(input));
+      // Cap rolling idle buffer (~20s max) so memory stays minimal
+      if (pcmChunksRef.current.length > 260) {
+        pcmChunksRef.current.shift();
+      }
+    };
+
+    const flushPcmUtterance = async (forceCommit = false) => {
+      const captured = pcmChunksRef.current;
+      const hadVoice = forceCommit || speechDetectedInChunkRef.current;
+      pcmChunksRef.current = [];
       speechDetectedInChunkRef.current = false;
       lastVoiceAtRef.current = Date.now();
 
-      let recorder;
+      if (!hadVoice || captured.length === 0) return;
+
+      const pcm16k = prepareClean16kFromPcm(captured, inputSampleRate);
+      if (!pcm16k) return;
+
+      setTranscribing(true);
+      setInterimText('Menerjemahkan rekaman suara ke teks Bahasa Indonesia...');
       try {
-        const mimeType = MediaRecorder.isTypeSupported?.('audio/webm;codecs=opus')
-          ? 'audio/webm;codecs=opus'
-          : undefined;
-        recorder = mimeType
-          ? new MediaRecorder(mediaStreamRef.current, { mimeType, audioBitsPerSecond: 128000 })
-          : new MediaRecorder(mediaStreamRef.current);
-      } catch {
-        setError('Perekam audio tidak didukung di browser ini. Gunakan Mode Ketik.');
-        stopListening(true);
-        return;
+        const transcriber = await getWhisperTranscriber((pct) => setModelProgress(pct));
+        setModelProgress(100);
+        const out = await transcriber(pcm16k, {
+          language: 'indonesian',
+          task: 'transcribe',
+          chunk_length_s: 30,
+          stride_length_s: 5,
+          return_timestamps: false,
+        });
+        setInterimText('');
+        emitCleanSegment(out?.text || '');
+      } catch (err) {
+        console.error('[Affacadera Whisper]', err);
+        setInterimText('');
+        setError('Gagal memproses suara. Ucapkan dengan jelas di dekat mic atau gunakan Mode Ketik.');
+      } finally {
+        setTranscribing(false);
       }
-
-      mediaRecorderRef.current = recorder;
-      recorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) {
-          chunksRef.current.push(e.data);
-        }
-      };
-
-      recorder.onstop = async () => {
-        const recordedChunks = chunksRef.current;
-        const hadVoice = speechDetectedInChunkRef.current;
-        chunksRef.current = [];
-        speechDetectedInChunkRef.current = false;
-
-        const shouldContinue = wantListeningRef.current;
-        if (shouldContinue && mediaStreamRef.current) {
-          startRecorderSegment();
-        } else {
-          cleanupWhisperStream();
-        }
-
-        if (!hadVoice || recordedChunks.length === 0) {
-          return;
-        }
-
-        const blob = new Blob(recordedChunks, { type: recorder.mimeType || 'audio/webm' });
-        setTranscribing(true);
-        setInterimText('Menerjemahkan rekaman suara ke teks Bahasa Indonesia...');
-        try {
-          const pcm16k = await prepareClean16kSpeech(blob);
-          if (!pcm16k) {
-            setInterimText('');
-            return;
-          }
-          const transcriber = await getWhisperTranscriber((pct) => setModelProgress(pct));
-          setModelProgress(100);
-          const out = await transcriber(pcm16k, {
-            language: 'indonesian',
-            task: 'transcribe',
-            chunk_length_s: 30,
-            stride_length_s: 5,
-            return_timestamps: false,
-          });
-          setInterimText('');
-          emitCleanSegment(out?.text || '');
-        } catch {
-          setInterimText('');
-          setError('Gagal memproses suara. Ucapkan dengan jelas di dekat mic atau gunakan Mode Ketik.');
-        } finally {
-          setTranscribing(false);
-        }
-      };
-
-      recorder.start(250);
     };
+    flushPcmUtteranceRef.current = flushPcmUtterance;
 
-    startRecorderSegment();
+    const dataArray = new Uint8Array(analyser.frequencyBinCount);
 
     const tick = () => {
       if (!audioCtxRef.current || !wantListeningRef.current) return;
@@ -567,7 +564,7 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
       setMicLevel(pct);
 
       const now = Date.now();
-      if (rms > 0.022) {
+      if (rms > 0.018) {
         speechDetectedInChunkRef.current = true;
         lastVoiceAtRef.current = now;
         setSpeechActive(true);
@@ -578,14 +575,9 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
       // Wait 1.95s of silence after speech so natural mid-sentence pauses don't chop sentences!
       if (
         speechDetectedInChunkRef.current &&
-        now - lastVoiceAtRef.current > 1950 &&
-        mediaRecorderRef.current?.state === 'recording'
+        now - lastVoiceAtRef.current > 1950
       ) {
-        try {
-          mediaRecorderRef.current.stop();
-        } catch {
-          // Ignore
-        }
+        flushPcmUtterance(false);
       }
 
       rafRef.current = window.requestAnimationFrame(tick);
@@ -593,7 +585,7 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
     rafRef.current = window.requestAnimationFrame(tick);
 
     return true;
-  }, [cleanupWhisperStream, emitCleanSegment, stopListening]);
+  }, [cleanupWhisperStream, emitCleanSegment]);
 
   // Primary Engine: Continuous Full-Sentence Native Cloud SpeechRecognition (id-ID)
   const startListening = useCallback(async () => {
@@ -798,13 +790,8 @@ export function useSpeechToText({ onFinalSegment, onErrorFallback } = {}) {
   }, [startWhisperFallback, stopListening]);
 
   const commitCurrentUtterance = useCallback(() => {
-    if (engineMode === 'whisper' && mediaRecorderRef.current?.state === 'recording') {
-      speechDetectedInChunkRef.current = true;
-      try {
-        mediaRecorderRef.current.stop();
-      } catch {
-        // Ignore
-      }
+    if (engineMode === 'whisper' && flushPcmUtteranceRef.current) {
+      flushPcmUtteranceRef.current(true);
       return;
     }
     if (flushPendingInterim()) {
